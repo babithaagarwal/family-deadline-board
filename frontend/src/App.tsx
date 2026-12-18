@@ -7,8 +7,8 @@ import {
   type ApiBoardItem, type ExtractionDraft,
 } from "./api/client";
 
-type Person = "Babitha" | "Suresh" | "Aarushi" | "Ishita";
-type Category = "school" | "appointment" | "bill" | "coupon" | "signup" | "other";
+type Person = "Babitha" | "Suresh" | "Aarushi" | "Ishita" | "Everyone";
+type Category = "school" | "appointment" | "bill" | "coupon" | "signup" | "event" | "other";
 type Screen = "board" | "add" | "confirm" | "item" | "family" | "automatic";
 
 interface BoardItem {
@@ -26,8 +26,8 @@ interface BoardItem {
   sourceText?: string;
 }
 
-const PEOPLE: Person[] = ["Babitha", "Suresh", "Aarushi", "Ishita"];
-const CATEGORIES: Category[] = ["school", "appointment", "bill", "coupon", "signup", "other"];
+const PEOPLE: Person[] = ["Babitha", "Suresh", "Aarushi", "Ishita", "Everyone"];
+const CATEGORIES: Category[] = ["school", "appointment", "bill", "coupon", "signup", "event", "other"];
 const STORAGE_KEY = "family-deadline-board-items-v1";
 const SYNC_KEY = "family-deadline-board-sync-v1";
 const FAMILY_ID_KEY = "family-deadline-board-family-id";
@@ -137,7 +137,7 @@ interface Draft {
 }
 
 const emptyDraft = (): Draft => ({
-  title: "", person: "Ishita", category: "school", date: iso(1), time: "",
+  title: "", person: "Everyone", category: "school", date: iso(1), time: "",
   location: "", amount: "", actionNeeded: "", assignedTo: "", sourceText: "",
 });
 
@@ -145,12 +145,13 @@ const emptyDraft = (): Draft => ({
 // The confirm screen is where a parent verifies either way.
 function draftFromText(text: string): Draft {
   const lower = text.toLowerCase();
-  const person: Person = PEOPLE.find(p => lower.includes(p.toLowerCase())) ?? "Ishita";
+  const person: Person = PEOPLE.find(p => p !== "Everyone" && lower.includes(p.toLowerCase())) ?? "Everyone";
   const category: Category =
     /bill|pay|due \$/.test(lower) ? "bill" :
     /coupon|% off|expires/.test(lower) ? "coupon" :
     /appointment|doctor|dentist|ortho/.test(lower) ? "appointment" :
-    /sign.?up|register/.test(lower) ? "signup" : "school";
+    /sign.?up|register/.test(lower) ? "signup" :
+    /invite|invitation|party|bhajan|birthday|wedding|celebration|join us/.test(lower) ? "event" : "school";
   const timeMatch = text.match(/(\d{1,2}:\d{2}\s*(?:am|pm)?)/i);
   const amountMatch = text.match(/\$[\d,]+(?:\.\d{2})?/);
   const firstLine = text.trim().split("\n")[0]?.slice(0, 80) ?? "";
@@ -165,7 +166,7 @@ function draftFromText(text: string): Draft {
 // person/category/date/time so a bad model answer can't break the form.
 function draftFromExtraction(result: ExtractionDraft, imageUrl?: string): Draft {
   const person = (PEOPLE as string[]).includes(result.person)
-    ? (result.person as Person) : "Ishita";
+    ? (result.person as Person) : "Everyone";
   const category = (CATEGORIES as string[]).includes(result.category)
     ? (result.category as Category) : "other";
   const date = /^\d{4}-\d{2}-\d{2}$/.test(result.date) ? result.date : iso(1);
@@ -248,6 +249,7 @@ export default function App() {
   const [extractNote, setExtractNote] = useState("");
   const [pasteText, setPasteText] = useState("");
   const [toast, setToast] = useState("");
+  const [undoItemId, setUndoItemId] = useState<string>("");
   const [sync, setSync] = useState<{ gmail: boolean; calendar: boolean }>(() => {
     try { return JSON.parse(localStorage.getItem(SYNC_KEY) ?? "{}"); } catch { return { gmail: false, calendar: false }; }
   });
@@ -363,17 +365,32 @@ export default function App() {
   useEffect(() => { localStorage.setItem(SYNC_KEY, JSON.stringify(sync)); }, [sync]);
   useEffect(() => {
     if (!toast) return;
-    const t = setTimeout(() => setToast(""), 3500);
+    const t = setTimeout(() => { setToast(""); setUndoItemId(""); }, undoItemId ? 8000 : 3500);
     return () => clearTimeout(t);
-  }, [toast]);
+  }, [toast, undoItemId]);
 
   const visible = useMemo(
-    () => items.filter(i => filter === "All" || i.person === filter || i.assignedTo === filter)
+    () => items.filter(i => filter === "All" || i.person === filter || i.person === "Everyone" || i.assignedTo === filter)
                .sort((a, b) => (a.date + (a.time ?? "")).localeCompare(b.date + (b.time ?? ""))),
     [items, filter],
   );
   const selected = items.find(i => i.id === selectedId);
   const needsOwner = items.filter(i => !i.done && !i.assignedTo).length;
+
+  // Confident AI reads (invites especially) save straight to the board
+  // with an Undo toast; anything shaky still goes to confirm first.
+  async function handleExtraction(result: ExtractionDraft, imageUrl?: string) {
+    const extracted = draftFromExtraction(result, imageUrl);
+    const confident = (result.confidence ?? 0) >= 0.85
+      && extracted.title.trim() !== ""
+      && /^\d{4}-\d{2}-\d{2}$/.test(result.date);
+    if (confident) {
+      await saveDraft(extracted, true);
+    } else {
+      setDraft(extracted);
+      setScreen("confirm");
+    }
+  }
 
   async function onPhoto(file: File | undefined) {
     if (!file || extracting) return;
@@ -382,12 +399,8 @@ export default function App() {
     try {
       const photo = await readPhotoForExtraction(file);
       imageUrl = photo.imageUrl;
-      // Show the confirm screen with the preview right away; fields fill
-      // in when the AI answers.
-      setDraft({ ...emptyDraft(), imageUrl });
-      setScreen("confirm");
       const result = await extractPhoto(photo.base64, photo.mimeType, iso(0), [...PEOPLE]);
-      setDraft(draftFromExtraction(result, imageUrl));
+      await handleExtraction(result, imageUrl);
     } catch {
       // AI unavailable/failed: manual confirm with a clear note.
       if (!imageUrl) imageUrl = URL.createObjectURL(file);
@@ -409,24 +422,24 @@ export default function App() {
     setExtracting(true); setExtractNote("");
     try {
       const result = await extractText(text, iso(0), [...PEOPLE]);
-      setDraft(draftFromExtraction(result));
+      await handleExtraction(result);
     } catch {
       setDraft(draftFromText(text));
       setExtractNote("AI couldn't read that text — drafted from keywords instead. Check every field.");
+      setScreen("confirm");
     } finally {
       setExtracting(false);
-      setScreen("confirm");
     }
   }
 
-  async function saveDraft() {
-    if (!draft.title.trim()) { setToast("Give it a title first"); return; }
+  async function saveDraft(toSave: Draft = draft, auto = false) {
+    if (!toSave.title.trim()) { setToast("Give it a title first"); return; }
     const localItem: BoardItem = {
-      id: `item-${Date.now()}`, title: draft.title.trim(), person: draft.person,
-      category: draft.category, date: draft.date, time: draft.time || undefined,
-      location: draft.location || undefined, amount: draft.amount || undefined,
-      actionNeeded: draft.actionNeeded || undefined, assignedTo: draft.assignedTo,
-      done: false, sourceText: draft.sourceText || undefined,
+      id: `item-${Date.now()}`, title: toSave.title.trim(), person: toSave.person,
+      category: toSave.category, date: toSave.date, time: toSave.time || undefined,
+      location: toSave.location || undefined, amount: toSave.amount || undefined,
+      actionNeeded: toSave.actionNeeded || undefined, assignedTo: toSave.assignedTo,
+      done: false, sourceText: toSave.sourceText || undefined,
     };
     let saved = localItem;
     let synced = false;
@@ -435,7 +448,7 @@ export default function App() {
       try {
         const created = await apiAddItem(familyId, {
           title: localItem.title, person: localItem.person, category: localItem.category,
-          date: localItem.date, time: timeForApi(draft.time),
+          date: localItem.date, time: timeForApi(toSave.time),
           location: localItem.location, amount: localItem.amount,
           actionNeeded: localItem.actionNeeded,
           assignedTo: localItem.assignedTo || undefined,
@@ -449,9 +462,28 @@ export default function App() {
     setItems(prev => [...prev, saved]);
     setDraft(emptyDraft()); setPasteText(""); setExtractNote("");
     setScreen("board");
-    setToast(synced
-      ? (draft.assignedTo ? `Saved — assigned to ${draft.assignedTo}` : "Saved to the board")
-      : "Saved on this phone (offline — will need re-adding when back online)");
+    if (auto && synced) {
+      setUndoItemId(saved.id);
+      setToast(`Added ✓ ${saved.title} — reminder set day before + morning of`);
+    } else if (auto) {
+      setUndoItemId(saved.id);
+      setToast(`Added ✓ ${saved.title} on this phone (offline — reminder starts once synced)`);
+    } else {
+      setUndoItemId("");
+      setToast(synced
+        ? (toSave.assignedTo ? `Saved — assigned to ${toSave.assignedTo}` : "Saved to the board")
+        : "Saved on this phone (offline — will need re-adding when back online)");
+    }
+  }
+
+  async function undoAutoSave() {
+    const id = undoItemId;
+    if (!id) return;
+    setUndoItemId(""); setToast("");
+    setItems(prev => prev.filter(i => i.id !== id));
+    if (!isUuid(id)) return;
+    try { await apiDeleteItem(id); setOnline(true); }
+    catch { setOnline(false); }
   }
 
   function updateItem(id: string, patch: Partial<BoardItem>) {
@@ -568,7 +600,12 @@ export default function App() {
         </section>
         {startBusy && <p className="note">First connection can take up to a minute while the board wakes up.</p>}
         {startError && <p className="error" role="alert">{startError}</p>}
-        {toast && <div className="toast" role="status">{toast}</div>}
+        {toast && (
+        <div className="toast" role="status">
+          {toast}
+          {undoItemId && <button className="toast-undo" onClick={() => void undoAutoSave()}>Undo</button>}
+        </div>
+      )}
       </main>
     );
   }
@@ -596,7 +633,7 @@ export default function App() {
         <>
           <section className="upload-card">
             <div className="upload-title">📸 Add from a screenshot or photo</div>
-            <p>Screenshot a school notice, bill or coupon — confirm the deadline, done.</p>
+            <p>Screenshot a school notice, invite, bill or coupon — confident reads add themselves with a reminder.</p>
             <div className="row">
               <button className="primary" disabled={extracting} onClick={() => fileRef.current?.click()}>
                 {extracting ? "Reading your notice…" : "Upload photo"}
@@ -676,7 +713,7 @@ export default function App() {
               ✨ AI read this notice
               {draft.confidence !== undefined
                 ? ` (${Math.round(draft.confidence * 100)}% confident)` : ""}
-              {" "}— check every field. Nothing is saved until you tap Save.
+              {" "}— not confident enough to auto-save, so check every field before saving.
             </p>
           ) : (
             <p className="note">Nothing is saved until you tap Save — check every field.</p>
@@ -783,7 +820,12 @@ export default function App() {
         </section>
       )}
 
-      {toast && <div className="toast" role="status">{toast}</div>}
+      {toast && (
+        <div className="toast" role="status">
+          {toast}
+          {undoItemId && <button className="toast-undo" onClick={() => void undoAutoSave()}>Undo</button>}
+        </div>
+      )}
     </main>
   );
 }
