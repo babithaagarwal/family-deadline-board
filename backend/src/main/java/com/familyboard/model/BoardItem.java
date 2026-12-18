@@ -16,8 +16,12 @@ public class BoardItem {
   public String actionNeeded;
   public String assignedTo;
   public boolean done;
-  public boolean reminderDayBeforeSent;
-  public boolean reminderMorningSent;
+  // Wrapper Boolean, not primitive: rows that predate these columns hold
+  // NULL, and Hibernate cannot read NULL into a primitive boolean (500s).
+  @Column(columnDefinition = "boolean default false")
+  public Boolean reminderDayBeforeSent = Boolean.FALSE;
+  @Column(columnDefinition = "boolean default false")
+  public Boolean reminderMorningSent = Boolean.FALSE;
   public String sourceText;
   public Double confidence;
 }
