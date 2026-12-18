@@ -698,6 +698,7 @@ export default function App() {
   const [shopBuyer, setShopBuyer] = useState<string>("Everyone");
   const [checkDays, setCheckDays] = useState<number[]>([6]); // Saturday default, multi-select
   const [checkTime, setCheckTime] = useState("10:00");
+  const [checkOpen, setCheckOpen] = useState(false);
   const [expandedShopId, setExpandedShopId] = useState<string>("");
   const [listening, setListening] = useState(false);
   const [voiceStopping, setVoiceStopping] = useState(false);
@@ -1913,7 +1914,7 @@ export default function App() {
         <section>
           <button className="link" onClick={() => setScreen("board")}>← Board</button>
           <h2>🛒 Shopping</h2>
-          <div className="upload-card">
+          <div className="upload-card shop-card">
             <div className="upload-title">Finished at home? Tap to add</div>
             <div className="chips compact">
               {frequentChips.map(name => (
@@ -1930,7 +1931,7 @@ export default function App() {
                 placeholder="Qty" aria-label="Quantity" style={{ maxWidth: 80 }} />
             </div>
             <div className="shop-add-row">
-              <span className="field-label">Who buys (tap one or more)</span>
+              <span className="field-label">Who buys</span>
               <AssigneeChips people={PEOPLE} value={shopBuyer} photos={memberPhotos}
                 ariaLabel="Who buys" onChange={setShopBuyer} />
               <button className="primary wide" onClick={() => void addShoppingItem()}>Add to list</button>
@@ -1943,21 +1944,24 @@ export default function App() {
             </div>
             <input ref={shopFileRef} type="file" accept="image/*" hidden
               onChange={e => void onPhoto(e.target.files?.[0], "shopping")} />
-            <p className="tiny-note">Or say "add milk". Photos are read by AI only to find the item.</p>
             {voiceNote && <p className="note" role="status">{voiceNote}</p>}
           </div>
 
-          <div className="connect-card">
-            <strong>🔔 Remind me to check what's finished</strong>
-            <p className="tiny-note">Tap one or more days</p>
-            <div className="chips compact" aria-label="Reminder days">
+          <div className="connect-card shop-remind">
+            <button className="shop-remind-toggle" aria-expanded={checkOpen}
+              onClick={() => setCheckOpen(o => !o)}>
+              <span>🔔 Check what's finished — {checkDays.length ? `${checkDaysLabel} ${checkTimeLabel}` : "pick days"}</span>
+              <span aria-hidden="true">{checkOpen ? "▴" : "▾"}</span>
+            </button>
+            {checkOpen && (<>
+            <div className="check-days" aria-label="Reminder days">
               {CHECK_DAYS.map(([day, label]) => (
                 <button key={label} aria-pressed={checkDays.includes(day)}
                   className={checkDays.includes(day) ? "chip active" : "chip"}
                   onClick={() => toggleCheckDay(day)}>{label}</button>
               ))}
             </div>
-            <div className="chips compact" aria-label="Reminder time">
+            <div className="check-times" aria-label="Reminder time">
               {CHECK_TIMES.map(([time, label]) => (
                 <button key={time} aria-pressed={checkTime === time}
                   className={checkTime === time ? "chip active" : "chip"}
@@ -1970,6 +1974,7 @@ export default function App() {
                 ? "Pick at least one day"
                 : `Remind me — ${checkDaysLabel} ${checkTimeLabel}`}
             </button>
+            </>)}
           </div>
 
           <h3>To buy ({shoppingOpen})</h3>
