@@ -102,6 +102,8 @@ The frontend talks to the live API by default; override with
 - [x] Email recovery for forgotten family codes (code emailed via Resend; backend needs `RESEND_API_KEY`, optional `MAIL_FROM` with a verified sender domain). Email login still planned.
 - [ ] Live Gmail + Google Calendar sync (propose, never auto-save)
 - [ ] Push reminders
+- [ ] Verify custom sending domain so recovery emails reach all families
+      (step-by-step: `docs/domain-email-setup.md`; do after thorough testing)
 - [ ] Beta with 10 families; watch week-2 second-notice rate
 
 ## Status
