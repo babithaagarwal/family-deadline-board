@@ -757,6 +757,9 @@ export default function App() {
   const [boughtOpen, setBoughtOpen] = useState(false);
   const [clearingBought, setClearingBought] = useState(false);
   const [expandedShopId, setExpandedShopId] = useState<string>("");
+  // Left checkbox on a shopping row only selects (visual tick);
+  // the ✓ button on the right is what marks it bought.
+  const [selectedShopIds, setSelectedShopIds] = useState<Set<string>>(new Set());
   const [listening, setListening] = useState(false);
   const [voiceStopping, setVoiceStopping] = useState(false);
   const [voiceTranscript, setVoiceTranscript] = useState("");
@@ -1141,6 +1144,8 @@ export default function App() {
   const needsOwner = items.filter(i => i.category !== "shopping" && !i.done && parseAssignees(i.assignedTo).length === 0 && i.person !== "Everyone").length;
   const shoppingItems = items.filter(i => i.category === "shopping");
   const shoppingOpen = shoppingItems.filter(i => !i.done).length;
+  const toBuyPreview = shoppingItems.filter(i => !i.done
+    && i.title !== "Check what's finished at home");
   const shoppingBought = shoppingItems.filter(i => i.done);
 
   // Confident AI reads (invites especially) save straight to the board
@@ -1879,10 +1884,15 @@ export default function App() {
 
           {(["Today", "This week", "Later"] as const).map(section => {
             const inSection = visible.filter(i => sectionFor(i.date) === section);
-            if (inSection.length === 0) return null;
+            // Later always shows (even when empty) so future events
+            // beyond this week are never hidden below the fold.
+            if (inSection.length === 0 && section !== "Later") return null;
             return (
               <section key={section}>
-                <h2>{section}</h2>
+                <h2>{section}{inSection.length > 0 ? ` (${inSection.length})` : ""}</h2>
+                {inSection.length === 0 && (
+                  <p className="empty">Nothing later yet — events after this week will show here.</p>
+                )}
                 {inSection.map(item => (
                   <article key={item.id} className={item.done ? "card done" : "card"}
                     onClick={() => { setSelectedId(item.id); setScreen("item"); }}>
@@ -1905,6 +1915,19 @@ export default function App() {
             );
           })}
           {visible.length === 0 && <p className="empty">{online === true ? "Nothing here. Add your first notice above." : "⏳ Waiting to sync — your items will appear here."}</p>}
+          {toBuyPreview.length > 0 && (
+            <button className="tobuy-preview" onClick={() => setScreen("shopping")}
+              aria-label={`To buy, ${toBuyPreview.length} items. Open shopping list`}>
+              <span className="tobuy-head">🛒 To buy ({toBuyPreview.length}) <span aria-hidden="true">›</span></span>
+              {toBuyPreview.slice(0, 3).map(item => (
+                <span key={item.id} className="tobuy-line">
+                  <span className="tobuy-name">{item.title}</span>
+                  <span className="tobuy-buyer">{assigneeLabel(item.assignedTo)}</span>
+                </span>
+              ))}
+              {toBuyPreview.length > 3 && <span className="tobuy-more">+{toBuyPreview.length - 3} more</span>}
+            </button>
+          )}
         </>
       )}
 
@@ -2002,11 +2025,18 @@ export default function App() {
           {shoppingItems.filter(i => !i.done).map(item => {
             const expanded = expandedShopId === item.id;
             const isCheck = item.title === "Check what's finished at home";
+            const selected = selectedShopIds.has(item.id);
             return (
-            <article key={item.id} className="shop-row">
+            <article key={item.id} className={selected ? "shop-row selected" : "shop-row"}>
               <div className="shop-line">
-                <button className="shop-check" aria-label={`Mark ${item.title} bought`}
-                  onClick={() => void toggleDone(item, true)}>☐</button>
+                <button className={selected ? "shop-check checked" : "shop-check"}
+                  aria-pressed={selected}
+                  aria-label={`${selected ? "Unselect" : "Select"} ${item.title}`}
+                  onClick={() => setSelectedShopIds(prev => {
+                    const next = new Set(prev);
+                    if (next.has(item.id)) next.delete(item.id); else next.add(item.id);
+                    return next;
+                  })}>{selected ? "☑" : "☐"}</button>
                 <button className="shop-main" aria-expanded={expanded}
                   onClick={() => setExpandedShopId(expanded ? "" : item.id)}>
                   <span className="shop-name">{item.title}</span>
@@ -2022,6 +2052,14 @@ export default function App() {
                     aria-expanded={expanded}
                     onClick={() => setExpandedShopId(expanded ? "" : item.id)}>🔎</button>
                 )}
+                <button className="shop-icon tick-icon" aria-label={`Mark ${item.title} bought`}
+                  title="Mark bought"
+                  onClick={() => {
+                    setSelectedShopIds(prev => {
+                      const next = new Set(prev); next.delete(item.id); return next;
+                    });
+                    void toggleDone(item, true);
+                  }}>✓</button>
                 <button className="shop-icon danger-icon" aria-label={`Delete ${item.title}`}
                   onClick={() => void removeItem(item, true)}>🗑</button>
               </div>
