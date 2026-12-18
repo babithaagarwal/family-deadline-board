@@ -41,8 +41,10 @@ whole family by default, school-first, and simple enough to open for
   confirm-before-save with source text for everything else
 - Item detail: assign owner, mark done, delete
 - Family screen: members, counts, invite/login code with copy button
-- Automatic sync screen: Connect Gmail / Google Calendar options
-  (live reading not enabled yet, labeled in the app)
+- Automatic sync screen: one Google connect covers Gmail + Google
+  Calendar (read-only OAuth); Sync now proposes deadlines from recent
+  mail + upcoming events, Add/Dismiss per item, never auto-saved
+  (needs Google OAuth env vars; see `docs/google-sync-setup.md`)
 - Cross-phone sync via the backend API, with offline fallback
 
 ## Tech stack
@@ -94,6 +96,9 @@ The frontend talks to the live API by default; override with
 | DELETE | `/api/items/{id}` | Delete item |
 | POST | `/api/extract/photo` | AI extraction draft from photo/screenshot (Gemini) |
 | POST | `/api/extract/text` | AI extraction draft from pasted text (Gemini) |
+| GET | `/api/google/connect?familyId=` | Start Google OAuth (Gmail + Calendar, read-only) |
+| GET | `/api/google/callback` | OAuth callback; stores refresh token server-side |
+| POST | `/api/families/{familyId}/google/sync` | Proposed deadlines from Gmail + Calendar (unsaved) |
 
 ## Privacy
 
@@ -101,13 +106,17 @@ The frontend talks to the live API by default; override with
 - No ads, no selling data.
 - Source images are sent to Google Gemini only to extract the deadline;
   this is disclosed in the app at the upload button. Images are not stored.
+- Gmail/Calendar sync is read-only (`gmail.readonly` +
+  `calendar.readonly`), proposals only, never auto-saved; mail/events are
+  not stored. The Google refresh token stays server-side and is never
+  returned in API responses.
 - Secrets live in environment variables only, never in git.
 
 ## Roadmap
 
 - [x] Real AI photo extraction (Google Gemini `gemini-2.5-flash`, server-side; backend needs `GEMINI_API_KEY`. Photo + pasted text, auto-save when confident with Undo, confirm otherwise, manual fallback if AI is unavailable)
 - [x] Email recovery for forgotten family codes (code emailed via Resend; backend needs `RESEND_API_KEY`, optional `MAIL_FROM` with a verified sender domain). Email login still planned.
-- [ ] Live Gmail + Google Calendar sync (propose, never auto-save)
+- [x] Live Gmail + Google Calendar sync (read-only OAuth, proposals with Add/Dismiss, never auto-save; backend needs `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET`, setup in `docs/google-sync-setup.md`)
 - [x] Email reminders (day before + morning of, emailed via Resend to the family recovery address; hourly scheduled job, each reminder sent once)
 - [ ] Push reminders (needs VAPID keys + service worker; email is the v1 reminder channel)
 - [ ] Verify custom sending domain so recovery emails reach all families
