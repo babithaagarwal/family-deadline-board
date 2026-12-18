@@ -172,14 +172,18 @@ function InstallBanner() {
         {canInstall && !isIOS ? (
           <button type="button" className="install-banner-action"
             onClick={install} disabled={installing}>
-            {installing ? "Installing…" : "Install SnapNudge"}
+            {installing ? "Installing…"
+              : isAndroid ? "Install on Android" : "Install SnapNudge"}
           </button>
         ) : (
           <>
             <button type="button" className="install-banner-action"
               aria-expanded={showSteps}
               onClick={() => setShowSteps((s) => !s)}>
-              {showSteps ? "Hide steps" : "Show me how"}
+              {showSteps ? "Hide steps"
+                : isIOS ? "Show iPhone steps"
+                : isAndroid ? "Show Android steps"
+                : "Show steps"}
             </button>
             {showSteps && (isIOS ? (
               <ol className="install-banner-steps">
