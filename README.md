@@ -100,7 +100,7 @@ The frontend talks to the live API by default; override with
 
 ## Roadmap
 
-- [x] Real AI photo extraction (Google Gemini `gemini-2.0-flash`, server-side; backend needs `GEMINI_API_KEY`. Photo + pasted text, confirm-before-save, manual fallback if AI is unavailable)
+- [x] Real AI photo extraction (Google Gemini `gemini-2.5-flash`, server-side; backend needs `GEMINI_API_KEY`. Photo + pasted text, confirm-before-save, manual fallback if AI is unavailable)
 - [x] Email recovery for forgotten family codes (code emailed via Resend; backend needs `RESEND_API_KEY`, optional `MAIL_FROM` with a verified sender domain). Email login still planned.
 - [ ] Live Gmail + Google Calendar sync (propose, never auto-save)
 - [ ] Push reminders
