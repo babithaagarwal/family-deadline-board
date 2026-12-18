@@ -231,6 +231,11 @@ export default function App() {
   // null = first load in flight, true = synced with backend, false = offline fallback
   const [online, setOnline] = useState<boolean | null>(null);
   const [syncing, setSyncing] = useState(false);
+  // Consecutive failed syncs. The free backend sleeps and can take
+  // ~30-60s to wake (or briefly 502 while redeploying), so the first few
+  // failures read as "reconnecting", not "offline".
+  const [syncFailures, setSyncFailures] = useState(0);
+  const refreshInFlight = useRef(false);
   const [startName, setStartName] = useState("");
   const [startCode, setStartCode] = useState("");
   const [startEmail, setStartEmail] = useState("");
@@ -261,17 +266,23 @@ export default function App() {
   }, [items, familyId]);
 
   const refreshItems = useCallback(async (fid: string, quiet = false) => {
+    if (refreshInFlight.current) return;
+    refreshInFlight.current = true;
     if (!quiet) setSyncing(true);
     try {
       const apiItems = await listItems(fid);
       setItems(apiItems.map(toBoardItem));
       setOnline(true);
+      setSyncFailures(0);
     } catch {
-      // API unreachable (or still cold-starting past the timeout): keep
-      // showing cached/seed items and flag offline mode.
+      // API unreachable yet (backend waking/redeploying, or truly offline):
+      // keep showing cached items; the retry effect below tries again on
+      // its own, so nobody has to tap Refresh.
       setOnline(false);
+      setSyncFailures(n => n + 1);
       setItems(prev => (prev.length > 0 ? prev : loadCachedItems(fid)));
     } finally {
+      refreshInFlight.current = false;
       if (!quiet) setSyncing(false);
     }
   }, []);
@@ -285,6 +296,15 @@ export default function App() {
     const interval = setInterval(onFocus, 30_000);
     return () => { window.removeEventListener("focus", onFocus); clearInterval(interval); };
   }, [familyId, refreshItems]);
+
+  // After a failed sync, retry automatically with backoff (5s, 10s, 20s,
+  // then every 30s) until the board answers.
+  useEffect(() => {
+    if (!familyId || online !== false) return;
+    const delay = Math.min(5_000 * 2 ** Math.max(0, syncFailures - 1), 30_000);
+    const timer = setTimeout(() => void refreshItems(familyId, true), delay);
+    return () => clearTimeout(timer);
+  }, [familyId, online, syncFailures, refreshItems]);
 
   function adoptFamily(id: string, code: string, name: string) {
     localStorage.setItem(FAMILY_ID_KEY, id);
@@ -620,13 +640,15 @@ export default function App() {
         <button className="ghost" onClick={() => setScreen("family")}>Family</button>
       </header>
 
-      <div className={online === false ? "sync-note offline" : "sync-note"} role="status">
+      <div className={online === false && syncFailures >= 4 ? "sync-note offline" : "sync-note"} role="status">
         {online === null || syncing
           ? "⏳ Waking up the board… syncing"
           : online
             ? `✓ Synced${familyName ? ` · ${familyName}` : ""} — assignments show on every phone`
-            : "⚠️ Offline — showing this phone's copy. Changes may not sync yet."}
-        <button className="link" onClick={() => void refreshItems(familyId)}>Refresh</button>
+            : syncFailures < 4
+              ? "⏳ Reconnecting — the board is waking up (can take ~30–60s). Retrying automatically, no need to tap Refresh."
+              : "⚠️ Can't reach the board — showing this phone's copy. Check your connection; still retrying automatically."}
+        <button className="link" onClick={() => { setSyncFailures(0); void refreshItems(familyId); }}>Refresh</button>
       </div>
 
       {screen === "board" && (
@@ -674,7 +696,7 @@ export default function App() {
               </section>
             );
           })}
-          {visible.length === 0 && <p className="empty">{online === null ? "⏳ Waking up the board…" : "Nothing here. Add your first notice above."}</p>}
+          {visible.length === 0 && <p className="empty">{online === true ? "Nothing here. Add your first notice above." : "⏳ Waiting to sync — your items will appear here."}</p>}
         </>
       )}
 
