@@ -52,6 +52,22 @@ whole family by default, school-first, and simple enough to open for
   stay as Add/Dismiss confirm cards
   (needs Google OAuth env vars; see `docs/google-sync-setup.md`)
 - Cross-phone sync via the backend API, with offline fallback
+- Shopping list (🛒): shared household groceries reusing board items
+  (`shopping` category, no date, no reminders, kept off Today/This week).
+  Quick-add name + qty, assign a buyer, check off when bought; frequent
+  staples as one-tap chips (milk, eggs, bread, rice, dal, oil, soap,
+  detergent…; bought items join the chips); snap a photo of an empty
+  item/receipt and AI reads the item (confident reads auto-save with
+  Undo). "Remind me to check" creates a Saturday 10am
+  "Check what's finished at home" item (no duplicates) so the existing
+  day-before + morning-of email/push reminders nudge the household
+- Voice commands (🎤 on Board/Add/Shopping, Web Speech API):
+  "add milk", "add eggs to shopping", "remind tomorrow 9" go through
+  the same AI text extraction (auto-save when confident, confirm
+  otherwise); "what's due today" and "shopping list" are answered
+  locally by toast + speech. Unsupported browsers (incl. iOS Safari,
+  where recognition is spotty) get a plain explanation and photo/paste
+  still works
 - Phone notifications (web push/VAPID): Family screen → Enable phone
   notifications; pop-ups day before + morning of alongside email.
   iPhone needs Add to Home Screen first (see
@@ -127,6 +143,10 @@ The frontend talks to the live API by default; override with
   and duplicates are skipped; mail/events themselves are not stored. The
   Google refresh token and granted sources stay server-side and are
   never returned in API responses.
+- Voice: speech recognition runs in the browser (the browser vendor
+  may process the audio); only the transcript is sent to our AI
+  extraction, like pasted text. Shopping photos follow the same rule
+  as notice photos: sent to Gemini only to read the item, not stored.
 - Push subscriptions (endpoint + keys) are stored per family only to
   deliver reminders; dead subscriptions are deleted automatically.
   Notification permission is asked only when a family member taps
@@ -143,6 +163,16 @@ The frontend talks to the live API by default; override with
 - [ ] Verify custom sending domain so recovery emails reach all families
       (step-by-step: `docs/domain-email-setup.md`; do after thorough testing)
 - [ ] Beta with 10 families; watch week-2 second-notice rate
+- [x] Shared household shopping / groceries list: quick-add + qty,
+      frequent-item chips (bought items join the chips), snap an empty
+      item/receipt for AI extraction, assign a buyer, check off when
+      bought; "Remind me to check" Saturday 10am weekly-check item
+      (deduped) rides the existing email/push reminders
+- [x] Voice commands (Web Speech API): "add milk, remind tomorrow 9"
+      parsed by the same AI extraction (auto-save when confident,
+      confirm otherwise); "what's due today" / "shopping list" answered
+      locally with speech. iOS Safari recognition is spotty — photo and
+      paste remain the reliable paths there
 
 ## Status
 
