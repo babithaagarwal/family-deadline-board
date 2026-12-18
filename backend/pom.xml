@@ -12,6 +12,9 @@
     <!-- web-push's PushService.send() returns org.apache.http.HttpResponse but
          does not bring HttpClient in compile scope, so declare it directly. -->
     <dependency><groupId>org.apache.httpcomponents</groupId><artifactId>httpclient</artifactId><version>4.5.14</version></dependency>
+    <!-- web-push's PushService.send() declares org.jose4j.lang.JoseException
+         but jose4j is not in compile scope transitively, so declare it. -->
+    <dependency><groupId>org.bitbucket.b_c</groupId><artifactId>jose4j</artifactId><version>0.9.6</version></dependency>
     <dependency><groupId>org.bouncycastle</groupId><artifactId>bcprov-jdk18on</artifactId><version>1.79</version></dependency>
     <dependency><groupId>org.springframework.boot</groupId><artifactId>spring-boot-starter-test</artifactId><scope>test</scope></dependency>
   </dependencies>
