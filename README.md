@@ -41,9 +41,10 @@ whole family by default, school-first, and simple enough to open for
   confirm-before-save with source text for everything else
 - Item detail: assign owner, mark done, delete
 - Family screen: members, counts, invite/login code with copy button
-- Automatic sync screen: one Google connect covers Gmail + Google
-  Calendar (read-only OAuth); Sync now proposes deadlines from recent
-  mail + upcoming events, Add/Dismiss per item, never auto-saved
+- Automatic sync screen: Gmail-only, Calendar-only, or both (toggles,
+  both on by default; connect requests only the ticked read-only
+  scopes); Sync now proposes deadlines from the ticked sources only,
+  Add/Dismiss per item, never auto-saved
   (needs Google OAuth env vars; see `docs/google-sync-setup.md`)
 - Cross-phone sync via the backend API, with offline fallback
 
@@ -96,9 +97,9 @@ The frontend talks to the live API by default; override with
 | DELETE | `/api/items/{id}` | Delete item |
 | POST | `/api/extract/photo` | AI extraction draft from photo/screenshot (Gemini) |
 | POST | `/api/extract/text` | AI extraction draft from pasted text (Gemini) |
-| GET | `/api/google/connect?familyId=` | Start Google OAuth (Gmail + Calendar, read-only) |
-| GET | `/api/google/callback` | OAuth callback; stores refresh token server-side |
-| POST | `/api/families/{familyId}/google/sync` | Proposed deadlines from Gmail + Calendar (unsaved) |
+| GET | `/api/google/connect?familyId=&sources=gmail,calendar` | Start Google OAuth (only the listed sources, read-only) |
+| GET | `/api/google/callback` | OAuth callback; stores refresh token + granted sources server-side |
+| POST | `/api/families/{familyId}/google/sync` | Proposed deadlines from selected sources (`{sources:[...]}`, default granted; unsaved) |
 
 ## Privacy
 
@@ -106,10 +107,12 @@ The frontend talks to the live API by default; override with
 - No ads, no selling data.
 - Source images are sent to Google Gemini only to extract the deadline;
   this is disclosed in the app at the upload button. Images are not stored.
-- Gmail/Calendar sync is read-only (`gmail.readonly` +
-  `calendar.readonly`), proposals only, never auto-saved; mail/events are
-  not stored. The Google refresh token stays server-side and is never
-  returned in API responses.
+- Gmail/Calendar sync is read-only and per-source: families tick
+  Gmail only, Calendar only, or both, and only those scopes
+  (`gmail.readonly` / `calendar.readonly`) are requested and read.
+  Proposals only, never auto-saved; mail/events are not stored. The
+  Google refresh token and granted sources stay server-side and are
+  never returned in API responses.
 - Secrets live in environment variables only, never in git.
 
 ## Roadmap
