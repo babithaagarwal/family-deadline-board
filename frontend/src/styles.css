@@ -115,3 +115,13 @@ button.add-pill { border-radius: 999px; padding: 10px 6px; font-size: 15px; font
 .shop-add-row { align-items: end; margin: 10px 0; }
 label.shop-buyer { font-size: 13px; gap: 4px; }
 label.shop-buyer select { padding: 9px; }
+
+/* Simple manual add: Title + Date + Time visible, rest collapsible.
+   Grid minmax(0,1fr) + min-width:0 stops iPhone date/time overlap. */
+.form .row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.form label { min-width: 0; }
+.form input, .form select { min-width: 0; width: 100%; box-sizing: border-box; }
+.form-details { margin-top: 2px; background: #fff; border: 1px solid #e3e8f4;
+  border-radius: 12px; padding: 12px 14px; }
+.form-details summary { font-weight: 700; cursor: pointer; color: #2563eb; }
+.form-details-body { margin: 12px 0 2px; }

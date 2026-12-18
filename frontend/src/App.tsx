@@ -1040,31 +1040,36 @@ export default function App() {
       {draft.imageUrl && <img className="preview" src={draft.imageUrl} alt="Uploaded notice" />}
       <label>Title<input value={draft.title} onChange={e => setDraft({ ...draft, title: e.target.value })} placeholder="e.g. Half-day dismissal" /></label>
       <div className="row">
-        <label>For whom
-          <select value={draft.person} onChange={e => setDraft({ ...draft, person: e.target.value as Person })}>
-            {PEOPLE.map(p => <option key={p}>{p}</option>)}
-          </select>
-        </label>
-        <label>Category
-          <select value={draft.category} onChange={e => setDraft({ ...draft, category: e.target.value as Category })}>
-            {CATEGORIES.map(c => <option key={c}>{c}</option>)}
-          </select>
-        </label>
-      </div>
-      <div className="row">
         <label>Date<input type="date" value={draft.date} onChange={e => setDraft({ ...draft, date: e.target.value })} /></label>
         <label>Time<input value={draft.time} onChange={e => setDraft({ ...draft, time: e.target.value })} placeholder="12:15pm" /></label>
       </div>
-      <div className="row">
-        <label>Amount<input value={draft.amount} onChange={e => setDraft({ ...draft, amount: e.target.value })} placeholder="$" /></label>
-        <label>Assign to
-          <select value={draft.assignedTo || "Everyone"} onChange={e => setDraft({ ...draft, assignedTo: e.target.value as Person })}>
-            {PEOPLE.map(p => <option key={p}>{p}</option>)}
-          </select>
-        </label>
-      </div>
-      <label>Action needed<input value={draft.actionNeeded} onChange={e => setDraft({ ...draft, actionNeeded: e.target.value })} placeholder="e.g. Pick up early" /></label>
-      <label>Location<input value={draft.location} onChange={e => setDraft({ ...draft, location: e.target.value })} /></label>
+      <details className="form-details">
+        <summary>More details (optional)</summary>
+        <div className="form form-details-body">
+          <div className="row">
+            <label>For whom
+              <select value={draft.person} onChange={e => setDraft({ ...draft, person: e.target.value as Person })}>
+                {PEOPLE.map(p => <option key={p}>{p}</option>)}
+              </select>
+            </label>
+            <label>Category
+              <select value={draft.category} onChange={e => setDraft({ ...draft, category: e.target.value as Category })}>
+                {CATEGORIES.map(c => <option key={c}>{c}</option>)}
+              </select>
+            </label>
+          </div>
+          <div className="row">
+            <label>Amount<input value={draft.amount} onChange={e => setDraft({ ...draft, amount: e.target.value })} placeholder="$" /></label>
+            <label>Assign to
+              <select value={draft.assignedTo || "Everyone"} onChange={e => setDraft({ ...draft, assignedTo: e.target.value as Person })}>
+                {PEOPLE.map(p => <option key={p}>{p}</option>)}
+              </select>
+            </label>
+          </div>
+          <label>Action needed<input value={draft.actionNeeded} onChange={e => setDraft({ ...draft, actionNeeded: e.target.value })} placeholder="e.g. Pick up early" /></label>
+          <label>Location<input value={draft.location} onChange={e => setDraft({ ...draft, location: e.target.value })} /></label>
+        </div>
+      </details>
     </div>
   );
 
