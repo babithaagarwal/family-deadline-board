@@ -63,6 +63,25 @@ public class ReminderService {
     }
   }
 
+  // Hourly cleanup: bought shopping items delete themselves a day
+  // after being checked off, so the Bought list never piles up.
+  // Items bought before doneAt existed get stamped now, giving them
+  // the same one-day grace instead of vanishing on deploy.
+  @Scheduled(fixedRate = 3_600_000, initialDelay = 120_000)
+  public void deleteOldBoughtItems() {
+    Instant now = Instant.now();
+    for (BoardItem item : items.findByCategoryAndDoneTrueAndDoneAtIsNull("shopping")) {
+      item.doneAt = now;
+      items.save(item);
+    }
+    List<BoardItem> old = items.findByCategoryAndDoneTrueAndDoneAtBefore(
+        "shopping", now.minus(Duration.ofHours(24)));
+    if (!old.isEmpty()) {
+      items.deleteAll(old);
+      log.info("Auto-deleted {} bought shopping item(s) older than a day", old.size());
+    }
+  }
+
   private boolean send(BoardItem item, Map<UUID, Optional<Family>> cache, String when) {
     Optional<Family> fam = cache.computeIfAbsent(item.familyId, families::findById);
     if (fam.isEmpty()) {
