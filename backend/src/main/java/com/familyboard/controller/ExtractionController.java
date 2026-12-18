@@ -140,7 +140,11 @@ public class ExtractionController {
         + "title is the item name (with quantity if said, e.g. \"Milk x 2\"), "
         + "actionNeeded is \"Buy\", and date is \"\" unless a buy-by date "
         + "is explicitly given. For a voice command, ignore filler like "
-        + "\"add\" / \"remind me\" and extract the actual item and date/time.\n"
+        + "\"add\" / \"remind me\" and extract the actual item and date/time. "
+        + "Spoken events count too: \"Bhajan Saturday 6:30pm\" is "
+        + "category=\"event\", person=\"Everyone\", title=\"Bhajan\", "
+        + "date=that Saturday, time=\"18:30\". \"Dentist Dec 22 12:20\" "
+        + "is category=\"appointment\".\n"
         + "confidence is a number from 0 to 1 for how sure you are overall. "
         + "If there is no clear date (and it is not shopping), still return "
         + "the JSON with your best guess and a low confidence.";
