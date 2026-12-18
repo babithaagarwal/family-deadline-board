@@ -74,7 +74,7 @@ Save Changes — Render redeploys automatically.
    test user. You return to the app with "Google connected ✓".
 3. Tap **Sync now**. Proposals appear from the last 7 days of
    deadline-ish Gmail (school/deadline/due/appointment/coupon/bill/RSVP,
-   max 10) and the next 14 days of Calendar events (max 20).
+   max 10) and the next 30 days of Calendar events (max 20).
 4. **Add** saves that one item to the board (reminder set day before +
    morning of). **Dismiss** drops the proposal. Nothing saves on its own.
 
