@@ -156,3 +156,21 @@ export function extractText(
     body: JSON.stringify({ text, today, people }),
   });
 }
+
+// --- Google Gmail + Calendar sync (read-only, proposals only) ---
+// One Google connect covers both Gmail and Calendar. Sync returns
+// proposed deadlines; nothing is saved until the user taps Add.
+export interface GoogleProposal extends ExtractionDraft {
+  source: "gmail" | "calendar";
+}
+
+export function googleConnectUrl(familyId: string): string {
+  return `${API_BASE}/google/connect?familyId=${encodeURIComponent(familyId)}`;
+}
+
+export function syncGoogle(familyId: string, people: string[]): Promise<GoogleProposal[]> {
+  return request<GoogleProposal[]>(`/families/${familyId}/google/sync`, {
+    method: "POST",
+    body: JSON.stringify({ people }),
+  });
+}
