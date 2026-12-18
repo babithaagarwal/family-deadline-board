@@ -2,8 +2,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import "./styles.css";
 import {
   addItem as apiAddItem, assignItem as apiAssignItem, createFamily,
-  deleteItem as apiDeleteItem, joinFamily, listItems, recoverCode,
-  setRecoveryEmail, toggleDoneItem, type ApiBoardItem,
+  deleteItem as apiDeleteItem, extractPhoto, extractText, joinFamily,
+  listItems, recoverCode, setRecoveryEmail, toggleDoneItem,
+  type ApiBoardItem, type ExtractionDraft,
 } from "./api/client";
 
 type Person = "Babitha" | "Suresh" | "Aarushi" | "Ishita";
@@ -131,6 +132,8 @@ interface Draft {
   title: string; person: Person; category: Category; date: string; time: string;
   location: string; amount: string; actionNeeded: string; assignedTo: Person | "";
   sourceText: string; imageUrl?: string;
+  confidence?: number; // AI extraction confidence 0-1, when AI read it
+  aiRead?: boolean; // true when fields came from AI extraction
 }
 
 const emptyDraft = (): Draft => ({
@@ -138,8 +141,8 @@ const emptyDraft = (): Draft => ({
   location: "", amount: "", actionNeeded: "", assignedTo: "", sourceText: "",
 });
 
-// Placeholder extraction: simple keyword heuristics only. Real AI extraction
-// plugs in here later; the confirm screen is where a parent verifies.
+// Keyword-heuristic fallback, used only when AI extraction is unavailable.
+// The confirm screen is where a parent verifies either way.
 function draftFromText(text: string): Draft {
   const lower = text.toLowerCase();
   const person: Person = PEOPLE.find(p => lower.includes(p.toLowerCase())) ?? "Ishita";
@@ -156,6 +159,65 @@ function draftFromText(text: string): Draft {
     time: timeMatch ? timeMatch[1] : "", amount: amountMatch ? amountMatch[0] : "",
     sourceText: text.trim(),
   };
+}
+
+// Map an AI extraction result onto the confirm-screen draft, validating
+// person/category/date/time so a bad model answer can't break the form.
+function draftFromExtraction(result: ExtractionDraft, imageUrl?: string): Draft {
+  const person = (PEOPLE as string[]).includes(result.person)
+    ? (result.person as Person) : "Ishita";
+  const category = (CATEGORIES as string[]).includes(result.category)
+    ? (result.category as Category) : "other";
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(result.date) ? result.date : iso(1);
+  const time = /^\d{1,2}:\d{2}$/.test(result.time) ? result.time : "";
+  return {
+    ...emptyDraft(),
+    title: result.title ?? "", person, category, date, time,
+    location: result.location ?? "", amount: result.amount ?? "",
+    actionNeeded: result.actionNeeded ?? "",
+    sourceText: result.sourceText ?? "",
+    imageUrl,
+    confidence: typeof result.confidence === "number" ? result.confidence : undefined,
+    aiRead: true,
+  };
+}
+
+// Read a photo file, downscaling to max 1600px JPEG via canvas so uploads
+// stay small/fast. Falls back to the original file if canvas decoding
+// fails (e.g. unusual formats).
+async function readPhotoForExtraction(
+  file: File,
+): Promise<{ base64: string; mimeType: string; imageUrl: string }> {
+  const originalUrl = URL.createObjectURL(file);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = reject;
+      el.src = originalUrl;
+    });
+    const scale = Math.min(1, 1600 / Math.max(img.naturalWidth, img.naturalHeight));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
+    canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
+    const ctx = canvas.getContext("2d");
+    if (!ctx) throw new Error("no canvas context");
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+    const dataUrl = canvas.toDataURL("image/jpeg", 0.85);
+    return { base64: dataUrl.split(",")[1] ?? "", mimeType: "image/jpeg", imageUrl: dataUrl };
+  } catch {
+    const dataUrl = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result));
+      reader.onerror = reject;
+      reader.readAsDataURL(file);
+    });
+    return {
+      base64: dataUrl.split(",")[1] ?? "",
+      mimeType: file.type || "image/jpeg",
+      imageUrl: originalUrl,
+    };
+  }
 }
 
 export default function App() {
@@ -182,6 +244,8 @@ export default function App() {
   const [filter, setFilter] = useState<Person | "All">("All");
   const [selectedId, setSelectedId] = useState<string>("");
   const [draft, setDraft] = useState<Draft>(emptyDraft());
+  const [extracting, setExtracting] = useState(false);
+  const [extractNote, setExtractNote] = useState("");
   const [pasteText, setPasteText] = useState("");
   const [toast, setToast] = useState("");
   const [sync, setSync] = useState<{ gmail: boolean; calendar: boolean }>(() => {
@@ -311,11 +375,48 @@ export default function App() {
   const selected = items.find(i => i.id === selectedId);
   const needsOwner = items.filter(i => !i.done && !i.assignedTo).length;
 
-  function onPhoto(file: File | undefined) {
-    if (!file) return;
-    const imageUrl = URL.createObjectURL(file);
-    setDraft({ ...emptyDraft(), imageUrl, sourceText: `Photo: ${file.name} — AI reading is a placeholder in this version; check and fill the fields below.` });
-    setScreen("confirm");
+  async function onPhoto(file: File | undefined) {
+    if (!file || extracting) return;
+    setExtracting(true); setExtractNote("");
+    let imageUrl = "";
+    try {
+      const photo = await readPhotoForExtraction(file);
+      imageUrl = photo.imageUrl;
+      // Show the confirm screen with the preview right away; fields fill
+      // in when the AI answers.
+      setDraft({ ...emptyDraft(), imageUrl });
+      setScreen("confirm");
+      const result = await extractPhoto(photo.base64, photo.mimeType, iso(0), [...PEOPLE]);
+      setDraft(draftFromExtraction(result, imageUrl));
+    } catch {
+      // AI unavailable/failed: manual confirm with a clear note.
+      if (!imageUrl) imageUrl = URL.createObjectURL(file);
+      setDraft({
+        ...emptyDraft(), imageUrl,
+        sourceText: `Photo: ${file.name}`,
+      });
+      setScreen("confirm");
+      setExtractNote("AI couldn't read this photo — check and fill the fields below.");
+    } finally {
+      setExtracting(false);
+      if (fileRef.current) fileRef.current.value = "";
+    }
+  }
+
+  async function onPasteExtract() {
+    const text = pasteText.trim();
+    if (!text || extracting) return;
+    setExtracting(true); setExtractNote("");
+    try {
+      const result = await extractText(text, iso(0), [...PEOPLE]);
+      setDraft(draftFromExtraction(result));
+    } catch {
+      setDraft(draftFromText(text));
+      setExtractNote("AI couldn't read that text — drafted from keywords instead. Check every field.");
+    } finally {
+      setExtracting(false);
+      setScreen("confirm");
+    }
   }
 
   async function saveDraft() {
@@ -346,7 +447,7 @@ export default function App() {
       finally { setSyncing(false); }
     }
     setItems(prev => [...prev, saved]);
-    setDraft(emptyDraft()); setPasteText("");
+    setDraft(emptyDraft()); setPasteText(""); setExtractNote("");
     setScreen("board");
     setToast(synced
       ? (draft.assignedTo ? `Saved — assigned to ${draft.assignedTo}` : "Saved to the board")
@@ -497,10 +598,13 @@ export default function App() {
             <div className="upload-title">📸 Add from a screenshot or photo</div>
             <p>Screenshot a school notice, bill or coupon — confirm the deadline, done.</p>
             <div className="row">
-              <button className="primary" onClick={() => fileRef.current?.click()}>Upload photo</button>
+              <button className="primary" disabled={extracting} onClick={() => fileRef.current?.click()}>
+                {extracting ? "Reading your notice…" : "Upload photo"}
+              </button>
               <button onClick={() => setScreen("add")}>Paste / manual add</button>
             </div>
-            <input ref={fileRef} type="file" accept="image/*" hidden onChange={e => onPhoto(e.target.files?.[0])} />
+            <input ref={fileRef} type="file" accept="image/*" hidden onChange={e => void onPhoto(e.target.files?.[0])} />
+            <p className="note">Your photo is sent to our AI service only to read the deadline.</p>
             <button className="link" onClick={() => setScreen("automatic")}>Prefer automatic? Connect Gmail &amp; Google Calendar</button>
           </section>
 
@@ -543,14 +647,17 @@ export default function App() {
           <h2>Add a deadline</h2>
           <div className="upload-card">
             <div className="upload-title">📸 Screenshot or photo</div>
-            <button className="primary" onClick={() => fileRef.current?.click()}>Upload photo</button>
-            <input ref={fileRef} type="file" accept="image/*" hidden onChange={e => onPhoto(e.target.files?.[0])} />
+            <button className="primary" disabled={extracting} onClick={() => fileRef.current?.click()}>
+              {extracting ? "Reading your notice…" : "Upload photo"}
+            </button>
+            <input ref={fileRef} type="file" accept="image/*" hidden onChange={e => void onPhoto(e.target.files?.[0])} />
+            <p className="note">Your photo is sent to our AI service only to read the deadline.</p>
           </div>
           <label className="block">Or paste the notice text
             <textarea rows={5} value={pasteText} onChange={e => setPasteText(e.target.value)} placeholder="Paste a school notice, bill, coupon…" />
           </label>
-          <button className="primary wide" disabled={!pasteText.trim()} onClick={() => { setDraft(draftFromText(pasteText)); setScreen("confirm"); }}>
-            Read it and confirm
+          <button className="primary wide" disabled={!pasteText.trim() || extracting} onClick={() => void onPasteExtract()}>
+            {extracting ? "Reading your notice…" : "Read it and confirm"}
           </button>
           <h3>Manual add</h3>
           {draftForm}
@@ -562,13 +669,27 @@ export default function App() {
         <section>
           <button className="link" onClick={() => setScreen("board")}>← Board</button>
           <h2>Confirm deadline</h2>
-          <p className="note">Nothing is saved until you tap Save. AI reading is a placeholder in this version — check every field.</p>
+          {extracting ? (
+            <p className="note" role="status">⏳ Reading your notice…</p>
+          ) : draft.aiRead ? (
+            <p className="note">
+              ✨ AI read this notice
+              {draft.confidence !== undefined
+                ? ` (${Math.round(draft.confidence * 100)}% confident)` : ""}
+              {" "}— check every field. Nothing is saved until you tap Save.
+            </p>
+          ) : (
+            <p className="note">Nothing is saved until you tap Save — check every field.</p>
+          )}
+          {extractNote && <p className="error" role="alert">{extractNote}</p>}
           {draft.sourceText && (
             <blockquote className="source"><span>Source</span>{draft.sourceText}</blockquote>
           )}
           {draftForm}
-          <button className="primary wide" onClick={() => void saveDraft()}>Save to board</button>
-          <button className="wide" onClick={() => { setDraft(emptyDraft()); setScreen("board"); }}>Discard</button>
+          <button className="primary wide" disabled={extracting} onClick={() => void saveDraft()}>
+            {extracting ? "Reading your notice…" : "Save to board"}
+          </button>
+          <button className="wide" onClick={() => { setDraft(emptyDraft()); setExtractNote(""); setScreen("board"); }}>Discard</button>
         </section>
       )}
 
