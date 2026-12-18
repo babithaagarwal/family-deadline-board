@@ -77,7 +77,10 @@ public class ExtractionController {
     ObjectNode imagePart = mapper.createObjectNode();
     imagePart.set("inlineData", inlineData);
 
-    return extract(prompt(body, "the attached photo/screenshot of a notice"), imagePart);
+    boolean shopping = "shopping".equals(str(body.get("mode")));
+    return extract(shopping
+        ? shoppingPrompt(body)
+        : prompt(body, "the attached photo/screenshot of a notice"), imagePart);
   }
 
   // Pasted-text extraction. Body: {text, today, people}
@@ -115,8 +118,8 @@ public class ExtractionController {
         + "{\n"
         + "  \"title\": \"short item title\",\n"
         + "  \"person\": \"one of the family members above\",\n"
-        + "  \"category\": \"school|appointment|bill|coupon|signup|event|other\",\n"
-        + "  \"date\": \"yyyy-mm-dd\",\n"
+        + "  \"category\": \"school|appointment|bill|coupon|signup|event|shopping|other\",\n"
+        + "  \"date\": \"yyyy-mm-dd, or \\\"\\\" for shopping with no buy-by date\",\n"
         + "  \"time\": \"HH:mm in 24h, or \\\"\\\" if none\",\n"
         + "  \"location\": \"place, or \\\"\\\"\",\n"
         + "  \"amount\": \"money amount like $42.50, or \\\"\\\"\",\n"
@@ -131,10 +134,43 @@ public class ExtractionController {
         + "an invite are not family members. Never guess a child or default "
         + "to any one person.\n"
         + "Category rules: use \"event\" for invites, parties, bhajan, "
-        + "celebrations and other gatherings to attend.\n"
+        + "celebrations and other gatherings to attend. Use \"shopping\" "
+        + "when something needs buying (groceries, household items, "
+        + "\"ran out of\", \"add X to the shopping list\"); for shopping, "
+        + "title is the item name (with quantity if said, e.g. \"Milk x 2\"), "
+        + "actionNeeded is \"Buy\", and date is \"\" unless a buy-by date "
+        + "is explicitly given. For a voice command, ignore filler like "
+        + "\"add\" / \"remind me\" and extract the actual item and date/time.\n"
         + "confidence is a number from 0 to 1 for how sure you are overall. "
-        + "If there is no clear date, still return the JSON with your best "
-        + "guess and a low confidence.";
+        + "If there is no clear date (and it is not shopping), still return "
+        + "the JSON with your best guess and a low confidence.";
+  }
+
+  // Shopping photo: empty packet/bottle or a receipt -> one item to buy.
+  private String shoppingPrompt(Map<String, Object> body) {
+    String today = str(body.get("today"));
+    if (today.isBlank()) today = LocalDate.now().toString();
+    List<String> people = people(body.get("people"));
+    String peopleList = people.isEmpty() ? "[]" : String.join(", ", people);
+    return "The attached photo shows a grocery/household item that has run "
+        + "out (empty packet, bottle, or container) or a shopping receipt. "
+        + "Extract ONE item the family needs to buy.\n"
+        + "Today is " + today + ". Family members: " + peopleList + ".\n"
+        + "Reply with ONLY a JSON object, no markdown, no explanation, with exactly these fields:\n"
+        + "{\n"
+        + "  \"title\": \"item name, with quantity/size if visible (e.g. Milk 1 gallon)\",\n"
+        + "  \"person\": \"Everyone\",\n"
+        + "  \"category\": \"shopping\",\n"
+        + "  \"date\": \"\",\n"
+        + "  \"time\": \"\",\n"
+        + "  \"location\": \"store name if on a receipt, else \\\"\\\"\",\n"
+        + "  \"amount\": \"price if visible, else \\\"\\\"\",\n"
+        + "  \"actionNeeded\": \"Buy\",\n"
+        + "  \"sourceText\": \"brand/product line you read\",\n"
+        + "  \"confidence\": 0.0\n"
+        + "}\n"
+        + "confidence is 0 to 1 for how sure you are of the item name. "
+        + "If you cannot tell what the item is, return a low confidence.";
   }
 
   private ResponseEntity<Map<String, Object>> extract(String prompt, ObjectNode imagePart) {
