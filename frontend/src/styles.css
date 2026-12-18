@@ -326,6 +326,7 @@ button.clear-bought { flex: none; min-height: 34px; padding: 5px 10px; font-size
   font-weight: 600; color: #b42318; background: transparent;
   border: 1px solid #f0c9c4; border-radius: 999px; }
 button.clear-bought:disabled { opacity: .55; }
+.bought-note { margin: -4px 0 8px; font-size: 12px; }
 .shop-expand { padding: 4px 8px 10px 48px; display: flex; flex-direction: column; gap: 6px; }
 .shop-expand .price-sheet { margin-top: 4px; }
 @media (max-width: 380px) { .shop-expand { padding-left: 12px; } }

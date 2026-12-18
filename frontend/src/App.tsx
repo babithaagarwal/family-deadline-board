@@ -2062,6 +2062,9 @@ export default function App() {
               </button>
             </div>
           )}
+          {shoppingBought.length > 0 && (
+            <p className="note bought-note">Bought items auto-delete after 1 day.</p>
+          )}
           {boughtOpen && (
           <div className="shop-list">
           {shoppingBought.map(item => (
