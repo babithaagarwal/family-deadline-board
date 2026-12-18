@@ -35,7 +35,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
-// Live Gmail + Google Calendar sync (read-only, proposals only).
+// Live Gmail and/or Google Calendar sync (read-only, proposals only).
+// The family picks Gmail only, Calendar only, or both; connect requests
+// only the chosen scopes and sync only fetches the chosen sources.
 //
 // OAuth 2.0 authorization-code flow, server-side: the browser is sent to
 // Google consent, Google redirects back to /api/google/callback, and the
@@ -53,9 +55,11 @@ import java.util.UUID;
 @RequestMapping("/api")
 public class GoogleSyncController {
   private static final Logger log = LoggerFactory.getLogger(GoogleSyncController.class);
-  private static final String SCOPES =
-      "https://www.googleapis.com/auth/gmail.readonly "
-          + "https://www.googleapis.com/auth/calendar.readonly";
+  private static final String GMAIL_SCOPE =
+      "https://www.googleapis.com/auth/gmail.readonly";
+  private static final String CALENDAR_SCOPE =
+      "https://www.googleapis.com/auth/calendar.readonly";
+  private static final List<String> ALL_SOURCES = List.of("gmail", "calendar");
   private static final String GMAIL_QUERY =
       "newer_than:7d (school OR deadline OR due OR appointment OR coupon OR bill OR RSVP)";
   private static final List<String> DEFAULT_PEOPLE =
@@ -92,11 +96,18 @@ public class GoogleSyncController {
         && clientSecret != null && !clientSecret.isBlank();
   }
 
-  // Step 1: send the browser to Google consent. One connect covers both
-  // Gmail and Calendar (both read-only scopes in a single consent).
+  // Step 1: send the browser to Google consent, requesting only the
+  // chosen sources' read-only scopes (?sources=gmail / calendar /
+  // gmail,calendar; absent means both, for older links).
   @GetMapping("/google/connect")
-  public ResponseEntity<?> connect(@RequestParam String familyId) {
+  public ResponseEntity<?> connect(
+      @RequestParam String familyId,
+      @RequestParam(required = false) String sources) {
     if (!configured()) return notConfigured();
+    List<String> chosen = sources == null ? ALL_SOURCES : parseSources(sources);
+    if (chosen.isEmpty()) {
+      return error(HttpStatus.BAD_REQUEST, "Pick Gmail, Calendar, or both");
+    }
     try {
       families.findById(UUID.fromString(familyId)).orElseThrow();
     } catch (Exception e) {
@@ -106,10 +117,10 @@ public class GoogleSyncController {
         + "?client_id=" + enc(clientId)
         + "&redirect_uri=" + enc(redirectUri)
         + "&response_type=code"
-        + "&scope=" + enc(SCOPES)
+        + "&scope=" + enc(scopesFor(chosen))
         + "&access_type=offline"
         + "&prompt=consent"
-        + "&state=" + enc(familyId);
+        + "&state=" + enc(familyId + ":" + String.join(",", chosen));
     return ResponseEntity.status(HttpStatus.FOUND)
         .header(HttpHeaders.LOCATION, url).build();
   }
@@ -126,7 +137,12 @@ public class GoogleSyncController {
       return redirectFrontend("error");
     }
     try {
-      Family family = families.findById(UUID.fromString(state)).orElseThrow();
+      // state is "familyId:sources" (older connects sent familyId alone,
+      // which meant both sources).
+      String[] parts = state.split(":", 2);
+      List<String> chosen = parts.length > 1 ? parseSources(parts[1]) : ALL_SOURCES;
+      if (chosen.isEmpty()) chosen = ALL_SOURCES;
+      Family family = families.findById(UUID.fromString(parts[0])).orElseThrow();
       JsonNode token = postForm("https://oauth2.googleapis.com/token", Map.of(
           "code", code,
           "client_id", clientId,
@@ -141,6 +157,10 @@ public class GoogleSyncController {
         return redirectFrontend("error");
       }
       family.googleRefreshToken = refreshToken;
+      // Prefer the scopes Google says were actually granted; fall back
+      // to what was requested in state.
+      List<String> granted = sourcesFromScopes(token.path("scope").asText(""));
+      family.googleSources = String.join(",", granted.isEmpty() ? chosen : granted);
       families.save(family);
       return redirectFrontend("connected");
     } catch (Exception e) {
@@ -149,8 +169,9 @@ public class GoogleSyncController {
     }
   }
 
-  // Step 3: read Gmail + Calendar, extract proposals, return unsaved.
-  // Optional body: {people: [names]}.
+  // Step 3: read the selected sources, extract proposals, return unsaved.
+  // Optional body: {people: [names], sources: ["gmail"|"calendar"]}.
+  // Without sources, the sources granted at connect time are used.
   @PostMapping("/families/{familyId}/google/sync")
   public ResponseEntity<?> sync(
       @PathVariable UUID familyId,
@@ -162,15 +183,36 @@ public class GoogleSyncController {
       return error(HttpStatus.BAD_REQUEST, "Google not connected for this family");
     }
     List<String> people = people(body);
+    List<String> stored = parseSources(family.googleSources);
+    List<String> selected = bodySources(body);
+    if (selected == null) selected = stored.isEmpty() ? ALL_SOURCES : stored;
+    if (selected.isEmpty()) {
+      return error(HttpStatus.BAD_REQUEST, "Pick Gmail, Calendar, or both");
+    }
+    // Never fetch a source that was not granted at connect time; the
+    // family reconnects with it ticked to add it.
+    if (!stored.isEmpty()) {
+      List<String> grantedOnly = new ArrayList<>(selected);
+      grantedOnly.retainAll(stored);
+      if (grantedOnly.isEmpty()) {
+        return error(HttpStatus.BAD_REQUEST,
+            "Reconnect to grant the selected source");
+      }
+      selected = grantedOnly;
+    }
     String today = LocalDate.now().toString();
     try {
       String accessToken = refreshAccessToken(family.googleRefreshToken);
       List<Map<String, Object>> proposals = new ArrayList<>();
-      for (String text : gmailTexts(accessToken)) {
-        addProposal(proposals, text, "gmail", today, people);
+      if (selected.contains("gmail")) {
+        for (String text : gmailTexts(accessToken)) {
+          addProposal(proposals, text, "gmail", today, people);
+        }
       }
-      for (String text : calendarTexts(accessToken)) {
-        addProposal(proposals, text, "calendar", today, people);
+      if (selected.contains("calendar")) {
+        for (String text : calendarTexts(accessToken)) {
+          addProposal(proposals, text, "calendar", today, people);
+        }
       }
       return ResponseEntity.ok(proposals);
     } catch (Exception e) {
@@ -311,6 +353,48 @@ public class GoogleSyncController {
   private ResponseEntity<?> redirectFrontend(String status) {
     return ResponseEntity.status(HttpStatus.FOUND)
         .header(HttpHeaders.LOCATION, frontendUrl + "/?google=" + status).build();
+  }
+
+  // "gmail,calendar" -> [gmail, calendar]; unknown/blank entries dropped,
+  // canonical order kept. Null/blank -> empty list.
+  private static List<String> parseSources(String raw) {
+    List<String> out = new ArrayList<>();
+    if (raw == null) return out;
+    for (String source : ALL_SOURCES) {
+      for (String part : raw.split(",")) {
+        if (source.equalsIgnoreCase(part.trim())) out.add(source);
+      }
+    }
+    return out;
+  }
+
+  // Body sources may be a list (["gmail"]) or a string ("gmail,calendar").
+  // Returns null when the body does not mention sources at all.
+  private static List<String> bodySources(Map<String, Object> body) {
+    if (body == null || !body.containsKey("sources")) return null;
+    Object value = body.get("sources");
+    if (value instanceof List<?> list) {
+      List<String> parts = new ArrayList<>();
+      for (Object item : list) {
+        if (item != null) parts.add(String.valueOf(item));
+      }
+      return parseSources(String.join(",", parts));
+    }
+    return parseSources(value == null ? null : String.valueOf(value));
+  }
+
+  private static String scopesFor(List<String> sources) {
+    List<String> scopes = new ArrayList<>();
+    if (sources.contains("gmail")) scopes.add(GMAIL_SCOPE);
+    if (sources.contains("calendar")) scopes.add(CALENDAR_SCOPE);
+    return String.join(" ", scopes);
+  }
+
+  private static List<String> sourcesFromScopes(String scope) {
+    List<String> out = new ArrayList<>();
+    if (scope != null && scope.contains(GMAIL_SCOPE)) out.add("gmail");
+    if (scope != null && scope.contains(CALENDAR_SCOPE)) out.add("calendar");
+    return out;
   }
 
   private List<String> people(Map<String, Object> body) {
