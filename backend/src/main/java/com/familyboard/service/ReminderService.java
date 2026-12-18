@@ -77,7 +77,7 @@ public class ReminderService {
         .append(when).append(": ").append(item.title).append(person)
         .append(" — ").append(whenText).append("\n");
     if (item.assignedTo != null && !item.assignedTo.isBlank())
-      text.append("Owner: ").append(item.assignedTo).append("\n");
+      text.append("Owner: ").append(item.assignedTo.replace(",", ", ")).append("\n");
     if (item.location != null && !item.location.isBlank())
       text.append("Where: ").append(item.location).append("\n");
     if (item.actionNeeded != null && !item.actionNeeded.isBlank())
@@ -85,8 +85,11 @@ public class ReminderService {
     text.append("\nOpen your board: https://snapnudge.vercel.app/");
     boolean emailOk = fam.get().recoveryEmail != null && !fam.get().recoveryEmail.isBlank()
         && mail.sendEmail(fam.get().recoveryEmail, subject, text.toString());
+    String owners = item.assignedTo == null || item.assignedTo.isBlank()
+        || item.assignedTo.equals("Everyone") ? ""
+        : " · " + item.assignedTo.replace(",", ", ");
     int pushSent = push.sendToFamily(item.familyId, subject,
-        when + ": " + item.title + person + " — " + whenText,
+        when + ": " + item.title + person + " — " + whenText + owners,
         "https://snapnudge.vercel.app/");
     boolean ok = emailOk || pushSent > 0;
     if (ok) log.info("{} reminder sent for item {} to family {} (email={}, pushDevices={})",
