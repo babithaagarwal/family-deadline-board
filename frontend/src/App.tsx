@@ -1,5 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import "./styles.css";
+import {
+  addItem as apiAddItem, assignItem as apiAssignItem, createFamily,
+  deleteItem as apiDeleteItem, joinFamily, listItems,
+  toggleDoneItem, type ApiBoardItem,
+} from "./api/client";
 
 type Person = "Babitha" | "Suresh" | "Aarushi" | "Ishita";
 type Category = "school" | "appointment" | "bill" | "coupon" | "signup" | "other";
@@ -8,14 +13,14 @@ type Screen = "board" | "add" | "confirm" | "item" | "family" | "automatic";
 interface BoardItem {
   id: string;
   title: string;
-  person: Person;
+  person: string;
   category: Category;
   date: string; // yyyy-mm-dd
   time?: string;
   location?: string;
   amount?: string;
   actionNeeded?: string;
-  assignedTo?: Person | "";
+  assignedTo?: string;
   done: boolean;
   sourceText?: string;
 }
@@ -24,7 +29,9 @@ const PEOPLE: Person[] = ["Babitha", "Suresh", "Aarushi", "Ishita"];
 const CATEGORIES: Category[] = ["school", "appointment", "bill", "coupon", "signup", "other"];
 const STORAGE_KEY = "family-deadline-board-items-v1";
 const SYNC_KEY = "family-deadline-board-sync-v1";
-const INVITE_CODE = "AGARWAL-2026";
+const FAMILY_ID_KEY = "family-deadline-board-family-id";
+const INVITE_CODE_KEY = "family-deadline-board-invite-code";
+const FAMILY_NAME_KEY = "family-deadline-board-family-name";
 
 function iso(offsetDays: number): string {
   const d = new Date();
@@ -44,13 +51,68 @@ function seedItems(): BoardItem[] {
   ];
 }
 
-function loadItems(): BoardItem[] {
+// Cached items for a family, used only as an offline fallback when the API
+// is unreachable. Falls back to seed items if nothing is cached yet.
+function loadCachedItems(familyId: string): BoardItem[] {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = localStorage.getItem(`${STORAGE_KEY}:${familyId}`)
+      ?? localStorage.getItem(STORAGE_KEY);
     if (raw) return JSON.parse(raw) as BoardItem[];
   } catch { /* fall through to seed */ }
   return seedItems();
 }
+
+// Jackson may serialize LocalDate/LocalTime as ISO strings or as arrays
+// ([2026,12,18] / [12,15] / [12,15,0]); normalize both to strings.
+function normalizeDate(value: string | number[] | null | undefined): string {
+  if (Array.isArray(value)) {
+    const [y, m, d] = value;
+    return `${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+  }
+  return value ? value.slice(0, 10) : iso(0);
+}
+
+function normalizeTime(value: string | number[] | null | undefined): string | undefined {
+  if (Array.isArray(value)) {
+    const [h, m] = value;
+    return `${String(h).padStart(2, "0")}:${String(m ?? 0).padStart(2, "0")}`;
+  }
+  return value ? value.slice(0, 5) : undefined;
+}
+
+function toBoardItem(api: ApiBoardItem): BoardItem {
+  return {
+    id: api.id,
+    title: api.title ?? "",
+    person: api.person ?? "Babitha",
+    category: (CATEGORIES as string[]).includes(api.category ?? "")
+      ? (api.category as Category) : "other",
+    date: normalizeDate(api.date),
+    time: normalizeTime(api.time),
+    location: api.location ?? undefined,
+    amount: api.amount ?? undefined,
+    actionNeeded: api.actionNeeded ?? undefined,
+    assignedTo: api.assignedTo ?? "",
+    done: Boolean(api.done),
+    sourceText: api.sourceText ?? undefined,
+  };
+}
+
+// Draft times may be free text ("12:15pm"); convert to 24h HH:mm for the
+// backend's LocalTime, or omit if unparseable.
+function timeForApi(time: string): string | undefined {
+  const m = time.trim().match(/^(\d{1,2}):(\d{2})\s*(am|pm)?$/i);
+  if (!m) return undefined;
+  let h = parseInt(m[1], 10);
+  const suffix = m[3]?.toLowerCase();
+  if (suffix === "pm" && h < 12) h += 12;
+  if (suffix === "am" && h === 12) h = 0;
+  if (h > 23) return undefined;
+  return `${String(h).padStart(2, "0")}:${m[2]}`;
+}
+
+const isUuid = (id: string) =>
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
 
 function sectionFor(date: string): "Today" | "This week" | "Later" {
   const today = iso(0);
@@ -98,7 +160,18 @@ function draftFromText(text: string): Draft {
 
 export default function App() {
   const [screen, setScreen] = useState<Screen>("board");
-  const [items, setItems] = useState<BoardItem[]>(loadItems);
+  const [familyId, setFamilyId] = useState<string>(() => localStorage.getItem(FAMILY_ID_KEY) ?? "");
+  const [inviteCode, setInviteCode] = useState<string>(() => localStorage.getItem(INVITE_CODE_KEY) ?? "");
+  const [familyName, setFamilyName] = useState<string>(() => localStorage.getItem(FAMILY_NAME_KEY) ?? "");
+  const [items, setItems] = useState<BoardItem[]>(() =>
+    familyId ? loadCachedItems(familyId) : []);
+  // null = first load in flight, true = synced with backend, false = offline fallback
+  const [online, setOnline] = useState<boolean | null>(null);
+  const [syncing, setSyncing] = useState(false);
+  const [startName, setStartName] = useState("");
+  const [startCode, setStartCode] = useState("");
+  const [startBusy, setStartBusy] = useState(false);
+  const [startError, setStartError] = useState("");
   const [filter, setFilter] = useState<Person | "All">("All");
   const [selectedId, setSelectedId] = useState<string>("");
   const [draft, setDraft] = useState<Draft>(emptyDraft());
@@ -109,7 +182,76 @@ export default function App() {
   });
   const fileRef = useRef<HTMLInputElement>(null);
 
-  useEffect(() => { localStorage.setItem(STORAGE_KEY, JSON.stringify(items)); }, [items]);
+  // Cache items per family for the offline fallback.
+  useEffect(() => {
+    if (familyId) localStorage.setItem(`${STORAGE_KEY}:${familyId}`, JSON.stringify(items));
+  }, [items, familyId]);
+
+  const refreshItems = useCallback(async (fid: string, quiet = false) => {
+    if (!quiet) setSyncing(true);
+    try {
+      const apiItems = await listItems(fid);
+      setItems(apiItems.map(toBoardItem));
+      setOnline(true);
+    } catch {
+      // API unreachable (or still cold-starting past the timeout): keep
+      // showing cached/seed items and flag offline mode.
+      setOnline(false);
+      setItems(prev => (prev.length > 0 ? prev : loadCachedItems(fid)));
+    } finally {
+      if (!quiet) setSyncing(false);
+    }
+  }, []);
+
+  // Initial load + cross-phone sync: refresh on focus and every 30s.
+  useEffect(() => {
+    if (!familyId) return;
+    void refreshItems(familyId);
+    const onFocus = () => void refreshItems(familyId, true);
+    window.addEventListener("focus", onFocus);
+    const interval = setInterval(onFocus, 30_000);
+    return () => { window.removeEventListener("focus", onFocus); clearInterval(interval); };
+  }, [familyId, refreshItems]);
+
+  function adoptFamily(id: string, code: string, name: string) {
+    localStorage.setItem(FAMILY_ID_KEY, id);
+    localStorage.setItem(INVITE_CODE_KEY, code);
+    localStorage.setItem(FAMILY_NAME_KEY, name);
+    setInviteCode(code); setFamilyName(name); setOnline(null); setItems([]);
+    setFamilyId(id); setScreen("board");
+  }
+
+  async function handleCreateFamily() {
+    const name = startName.trim() || "Our family";
+    setStartBusy(true); setStartError("");
+    try {
+      const fam = await createFamily(name);
+      adoptFamily(fam.id, fam.inviteCode, fam.name ?? name);
+      setToast(`Board created — invite code ${fam.inviteCode}`);
+    } catch {
+      setStartError("Couldn't reach the board service. It may be waking up — try again in a minute.");
+    } finally { setStartBusy(false); }
+  }
+
+  async function handleJoinFamily() {
+    if (!startCode.trim()) { setStartError("Enter the invite code from your family member."); return; }
+    setStartBusy(true); setStartError("");
+    try {
+      const fam = await joinFamily(startCode);
+      adoptFamily(fam.id, fam.inviteCode, fam.name ?? "");
+      setToast("Joined the family board ✓");
+    } catch {
+      setStartError("That code didn't work, or the service is waking up. Check the code and try again.");
+    } finally { setStartBusy(false); }
+  }
+
+  function switchFamily() {
+    localStorage.removeItem(FAMILY_ID_KEY);
+    localStorage.removeItem(INVITE_CODE_KEY);
+    localStorage.removeItem(FAMILY_NAME_KEY);
+    setFamilyId(""); setInviteCode(""); setFamilyName("");
+    setItems([]); setOnline(null); setScreen("board");
+  }
   useEffect(() => { localStorage.setItem(SYNC_KEY, JSON.stringify(sync)); }, [sync]);
   useEffect(() => {
     if (!toast) return;
@@ -132,23 +274,70 @@ export default function App() {
     setScreen("confirm");
   }
 
-  function saveDraft() {
+  async function saveDraft() {
     if (!draft.title.trim()) { setToast("Give it a title first"); return; }
-    const item: BoardItem = {
+    const localItem: BoardItem = {
       id: `item-${Date.now()}`, title: draft.title.trim(), person: draft.person,
       category: draft.category, date: draft.date, time: draft.time || undefined,
       location: draft.location || undefined, amount: draft.amount || undefined,
       actionNeeded: draft.actionNeeded || undefined, assignedTo: draft.assignedTo,
       done: false, sourceText: draft.sourceText || undefined,
     };
-    setItems(prev => [...prev, item]);
+    let saved = localItem;
+    let synced = false;
+    if (familyId) {
+      setSyncing(true);
+      try {
+        const created = await apiAddItem(familyId, {
+          title: localItem.title, person: localItem.person, category: localItem.category,
+          date: localItem.date, time: timeForApi(draft.time),
+          location: localItem.location, amount: localItem.amount,
+          actionNeeded: localItem.actionNeeded,
+          assignedTo: localItem.assignedTo || undefined,
+          done: false, sourceText: localItem.sourceText,
+        });
+        saved = toBoardItem(created);
+        synced = true; setOnline(true);
+      } catch { setOnline(false); }
+      finally { setSyncing(false); }
+    }
+    setItems(prev => [...prev, saved]);
     setDraft(emptyDraft()); setPasteText("");
     setScreen("board");
-    setToast(draft.assignedTo ? `Saved — assigned to ${draft.assignedTo}` : "Saved to the board");
+    setToast(synced
+      ? (draft.assignedTo ? `Saved — assigned to ${draft.assignedTo}` : "Saved to the board")
+      : "Saved on this phone (offline — will need re-adding when back online)");
   }
 
   function updateItem(id: string, patch: Partial<BoardItem>) {
     setItems(prev => prev.map(i => (i.id === id ? { ...i, ...patch } : i)));
+  }
+
+  // Mutations go to the backend when the item exists there (UUID id);
+  // seed/offline-only items update locally. Failures fall back to local
+  // update + offline flag so the board never blocks on the network.
+  async function assignOwner(item: BoardItem, person: Person) {
+    updateItem(item.id, { assignedTo: person });
+    setToast(`Assigned to ${person} — it's on ${person}'s board now`);
+    if (!isUuid(item.id)) return;
+    try { updateItem(item.id, toBoardItem(await apiAssignItem(item.id, person))); setOnline(true); }
+    catch { setOnline(false); }
+  }
+
+  async function toggleDone(item: BoardItem) {
+    updateItem(item.id, { done: !item.done });
+    setScreen("board");
+    if (!isUuid(item.id)) return;
+    try { updateItem(item.id, toBoardItem(await toggleDoneItem(item.id))); setOnline(true); }
+    catch { setOnline(false); }
+  }
+
+  async function removeItem(item: BoardItem) {
+    setItems(prev => prev.filter(i => i.id !== item.id));
+    setScreen("board"); setToast("Deleted");
+    if (!isUuid(item.id)) return;
+    try { await apiDeleteItem(item.id); setOnline(true); }
+    catch { setOnline(false); }
   }
 
   const draftForm = (
@@ -185,6 +374,42 @@ export default function App() {
     </div>
   );
 
+  if (!familyId) {
+    return (
+      <main className="app">
+        <header className="topbar">
+          <div>
+            <h1>Family Deadline Board</h1>
+            <p className="subtitle">One shared board for the whole family — deadlines sorted by person.</p>
+          </div>
+        </header>
+        <section className="start-card">
+          <h2>Create your family board</h2>
+          <label>Family name
+            <input value={startName} onChange={e => setStartName(e.target.value)}
+              placeholder="e.g. Agarwal family" disabled={startBusy} />
+          </label>
+          <button className="primary wide" disabled={startBusy} onClick={() => void handleCreateFamily()}>
+            {startBusy ? "Waking up the board…" : "Create family board"}
+          </button>
+        </section>
+        <section className="start-card">
+          <h2>Join with an invite code</h2>
+          <label>Invite code
+            <input value={startCode} onChange={e => setStartCode(e.target.value.toUpperCase())}
+              placeholder="e.g. AB12CD34" disabled={startBusy} autoCapitalize="characters" />
+          </label>
+          <button className="primary wide" disabled={startBusy} onClick={() => void handleJoinFamily()}>
+            {startBusy ? "Waking up the board…" : "Join family board"}
+          </button>
+        </section>
+        {startBusy && <p className="note">First connection can take up to a minute while the board wakes up.</p>}
+        {startError && <p className="error" role="alert">{startError}</p>}
+        {toast && <div className="toast" role="status">{toast}</div>}
+      </main>
+    );
+  }
+
   return (
     <main className="app">
       <header className="topbar">
@@ -194,6 +419,15 @@ export default function App() {
         </div>
         <button className="ghost" onClick={() => setScreen("family")}>Family</button>
       </header>
+
+      <div className={online === false ? "sync-note offline" : "sync-note"} role="status">
+        {online === null || syncing
+          ? "⏳ Waking up the board… syncing"
+          : online
+            ? `✓ Synced${familyName ? ` · ${familyName}` : ""} — assignments show on every phone`
+            : "⚠️ Offline — showing this phone's copy. Changes may not sync yet."}
+        <button className="link" onClick={() => void refreshItems(familyId)}>Refresh</button>
+      </div>
 
       {screen === "board" && (
         <>
@@ -237,7 +471,7 @@ export default function App() {
               </section>
             );
           })}
-          {visible.length === 0 && <p className="empty">Nothing here. Add your first notice above.</p>}
+          {visible.length === 0 && <p className="empty">{online === null ? "⏳ Waking up the board…" : "Nothing here. Add your first notice above."}</p>}
         </>
       )}
 
@@ -258,7 +492,7 @@ export default function App() {
           </button>
           <h3>Manual add</h3>
           {draftForm}
-          <button className="primary wide" onClick={saveDraft}>Save to board</button>
+          <button className="primary wide" onClick={() => void saveDraft()}>Save to board</button>
         </section>
       )}
 
@@ -271,7 +505,7 @@ export default function App() {
             <blockquote className="source"><span>Source</span>{draft.sourceText}</blockquote>
           )}
           {draftForm}
-          <button className="primary wide" onClick={saveDraft}>Save to board</button>
+          <button className="primary wide" onClick={() => void saveDraft()}>Save to board</button>
           <button className="wide" onClick={() => { setDraft(emptyDraft()); setScreen("board"); }}>Discard</button>
         </section>
       )}
@@ -289,16 +523,16 @@ export default function App() {
           <div className="chips">
             {PEOPLE.map(p => (
               <button key={p} className={selected.assignedTo === p ? "chip active" : "chip"}
-                onClick={() => { updateItem(selected.id, { assignedTo: p }); setToast(`Assigned to ${p} — it's on ${p}'s board now`); }}>
+                onClick={() => void assignOwner(selected, p)}>
                 {p}
               </button>
             ))}
           </div>
           <p className="note">Reminders: day before + morning of (defaults).</p>
-          <button className="primary wide" onClick={() => { updateItem(selected.id, { done: !selected.done }); setScreen("board"); }}>
+          <button className="primary wide" onClick={() => void toggleDone(selected)}>
             {selected.done ? "Mark not done" : "Mark done ✓"}
           </button>
-          <button className="danger wide" onClick={() => { setItems(prev => prev.filter(i => i.id !== selected.id)); setScreen("board"); setToast("Deleted"); }}>
+          <button className="danger wide" onClick={() => void removeItem(selected)}>
             Delete
           </button>
         </section>
@@ -345,9 +579,10 @@ export default function App() {
           ))}
           <h3>Invite family</h3>
           <p className="meta big">Invite code</p>
-          <div className="invite">{INVITE_CODE}</div>
-          <button className="wide" onClick={() => { void navigator.clipboard?.writeText(INVITE_CODE); setToast("Invite code copied"); }}>Copy invite code</button>
-          <p className="note">Real cross-phone sharing arrives with the backend deploy; this version saves on this device.</p>
+          <div className="invite">{inviteCode || "—"}</div>
+          <button className="wide" onClick={() => { void navigator.clipboard?.writeText(inviteCode); setToast("Invite code copied"); }}>Copy invite code</button>
+          <p className="note">Share this code: family members open this app, tap "Join with an invite code", and see the same board — assignments sync across phones.</p>
+          <button className="wide" onClick={switchFamily}>Switch family board</button>
           <h3>Reminder defaults</h3>
           <p className="note">Day before + morning of, for every item.</p>
         </section>
