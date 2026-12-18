@@ -144,6 +144,9 @@ button.menu-row { display: flex; justify-content: space-between; align-items: ce
   padding: 16px; margin: 14px 0; display: flex; flex-direction: column; gap: 10px; }
 .settings-card h3 { margin: 0; }
 .settings-card p { margin: 0; }
+.help-contact-button { display: flex; align-items: center; justify-content: center;
+  min-height: 44px; padding: 10px 16px; border-radius: 12px; background: #14708c;
+  color: #fff; font-weight: 600; text-align: center; text-decoration: none; }
 @media (max-width: 380px) {
   .topbar { gap: 8px; }
   button.header-btn { padding: 8px 8px; font-size: 14px; }

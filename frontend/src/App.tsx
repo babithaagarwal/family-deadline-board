@@ -229,6 +229,19 @@ function HowItWorks() {
   );
 }
 
+function HelpSuggestionsCard() {
+  return (
+    <section className="settings-card">
+      <h3>Help &amp; suggestions</h3>
+      <p className="note">Need help or have an idea? Message Babitha.</p>
+      <a className="help-contact-button"
+        href="mailto:lr.babitha@gmail.com?subject=SnapNudge%20help%20%2F%20suggestion">
+        ✉️ Message Babitha
+      </a>
+    </section>
+  );
+}
+
 const STORAGE_KEY = "family-deadline-board-items-v1";
 const SYNC_KEY = "family-deadline-board-sync-v1";
 const FAMILY_ID_KEY = "family-deadline-board-family-id";
@@ -1790,6 +1803,7 @@ export default function App() {
           <div className="invite">{inviteCode || "—"}</div>
           <button className="wide" onClick={() => { void navigator.clipboard?.writeText(inviteCode); setToast("Family code copied"); }}>Copy family code</button>
           <p className="note">Share this code: family members open this app, tap "Log in with code", and see the same board — assignments sync across phones.</p>
+          <HelpSuggestionsCard />
         </section>
       )}
 
@@ -1856,6 +1870,8 @@ export default function App() {
             <p className="note">Leave this board on this phone and log in with a different family code. Nothing is deleted.</p>
             <button className="wide" onClick={switchFamily}>Log out / switch board</button>
           </section>
+
+          <HelpSuggestionsCard />
         </section>
       )}
       <nav className="bottom-nav" aria-label="Main">
