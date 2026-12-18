@@ -4,8 +4,11 @@ The code is live in the app (Automatic sync screen). It stays off —
 returning `503 {"error":"Google sync not configured"}` — until the
 Google OAuth client below is created and its env vars are set on Render.
 One Google connect covers **both** Gmail and Calendar, read-only
-(`gmail.readonly` + `calendar.readonly`). Sync only **proposes**
-deadlines; nothing is auto-saved. The user taps Add or Dismiss per item.
+(`gmail.readonly` + `calendar.readonly`), or only the source(s) ticked
+in the app. Sync **auto-saves** deadlines that have a title and a valid
+date (duplicates already on the board are skipped) into an "Added ✓"
+list with Undo per item; anything missing a title or date stays as an
+Add/Dismiss confirm card.
 
 ## 1. Google Cloud project
 
