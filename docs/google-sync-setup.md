@@ -1,0 +1,90 @@
+# Live Gmail + Google Calendar sync — setup
+
+The code is live in the app (Automatic sync screen). It stays off —
+returning `503 {"error":"Google sync not configured"}` — until the
+Google OAuth client below is created and its env vars are set on Render.
+One Google connect covers **both** Gmail and Calendar, read-only
+(`gmail.readonly` + `calendar.readonly`). Sync only **proposes**
+deadlines; nothing is auto-saved. The user taps Add or Dismiss per item.
+
+## 1. Google Cloud project
+
+1. Go to https://console.cloud.google.com/ signed in as
+   lr.babitha@gmail.com.
+2. Top bar project picker → **New Project** → name it
+   `family-deadline-board` → Create, then select that project.
+
+## 2. Enable the APIs
+
+1. **APIs & Services → Library**.
+2. Search **Gmail API** → Enable.
+3. Search **Google Calendar API** → Enable.
+
+## 3. OAuth consent screen
+
+1. **APIs & Services → OAuth consent screen**.
+2. User type: **External** → Create.
+3. App name: `Family Deadline Board`. User support email:
+   lr.babitha@gmail.com. Developer contact email: lr.babitha@gmail.com.
+   Save and continue.
+4. Scopes: **Add or remove scopes** → add
+   `https://www.googleapis.com/auth/gmail.readonly` and
+   `https://www.googleapis.com/auth/calendar.readonly`.
+   Save and continue.
+5. Test users: **Add users** → lr.babitha@gmail.com (and Suresh's email
+   if he will connect). Save and continue.
+6. Leave publishing status as **Testing** for now. In Testing mode only
+   listed test users can connect, and Google refresh tokens expire after
+   7 days — reconnecting from the app fixes it. Before beta families
+   connect, submit the app for Google verification (read-only Gmail is a
+   restricted scope, so verification is required for public use).
+
+## 4. OAuth web client
+
+1. **APIs & Services → Credentials → Create credentials → OAuth client ID**.
+2. Application type: **Web application**. Name: `family-deadline-board-api`.
+3. **Authorized redirect URIs → Add URI**, exactly:
+   `https://family-deadline-board-api.onrender.com/api/google/callback`
+4. Create. Copy the **Client ID** and **Client secret** (do not paste
+   them in chat or commit them to git).
+
+## 5. Render env vars
+
+Render → Web Service **family-deadline-board-api** → **Environment** →
+add:
+
+| Name | Value |
+|---|---|
+| `GOOGLE_CLIENT_ID` | Client ID from step 4 |
+| `GOOGLE_CLIENT_SECRET` | Client secret from step 4 |
+| `GOOGLE_REDIRECT_URI` | `https://family-deadline-board-api.onrender.com/api/google/callback` (optional; this is the default) |
+| `FRONTEND_URL` | `https://family-deadline-board.vercel.app` (optional; this is the default) |
+
+Save Changes — Render redeploys automatically.
+
+## 6. Test
+
+1. Open https://family-deadline-board.vercel.app/ → log in with the
+   family code → **Family → Automatic sync** (or "Prefer automatic?" on
+   the board).
+2. Tap **Connect Gmail & Calendar** → approve the read-only consent as a
+   test user. You return to the app with "Google connected ✓".
+3. Tap **Sync now**. Proposals appear from the last 7 days of
+   deadline-ish Gmail (school/deadline/due/appointment/coupon/bill/RSVP,
+   max 10) and the next 14 days of Calendar events (max 20).
+4. **Add** saves that one item to the board (reminder set day before +
+   morning of). **Dismiss** drops the proposal. Nothing saves on its own.
+
+## How it works / privacy
+
+- `GET /api/google/connect?familyId=` → Google consent
+  (`access_type=offline`, `prompt=consent`, `state=familyId`).
+- `GET /api/google/callback` exchanges the code and stores the refresh
+  token on the family server-side; it is never returned in API JSON.
+- `POST /api/families/{id}/google/sync` refreshes an access token,
+  reads Gmail/Calendar, runs each item through the same Gemini
+  extraction as photo/paste, and returns
+  `[{...extraction, source: "gmail"|"calendar"}]` unsaved.
+- Mail and events are read only to propose deadlines and are not stored.
+- To disconnect: remove access at https://myaccount.google.com/permissions
+  (a disconnect button in the app is future work).
