@@ -292,3 +292,9 @@ button.avatar-remove { min-height: 0; padding: 2px 4px; font-size: 12px; }
 .member-row { align-items: center; margin: 6px 0; }
 .member-row input { min-width: 0; }
 .member-row .member-remove { flex: none; }
+
+/* Multi-assign checkbox chips + stacked assignee avatars in badges */
+.assignee-chips { margin: 6px 0 10px; }
+.field-label { display: block; font-size: 14px; font-weight: 600; margin-bottom: 2px; }
+.badge.assigned .avatar + .avatar { margin-left: -6px; }
+.shop-add-row { display: block; }

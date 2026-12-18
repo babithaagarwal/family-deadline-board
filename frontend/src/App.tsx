@@ -81,6 +81,51 @@ function PersonAvatar({ name, small, photo }: {
   );
 }
 
+// assignedTo is a comma-separated list of member names (one name for
+// older items, so they keep working unchanged). "Everyone" is exclusive.
+function parseAssignees(value?: string): string[] {
+  const names = (value ?? "").split(",").map(n => n.trim()).filter(Boolean);
+  if (names.some(n => n.toLowerCase() === "everyone")) return ["Everyone"];
+  return [...new Set(names)];
+}
+function joinAssignees(names: string[]): string {
+  const clean = [...new Set(names.map(n => n.trim()).filter(Boolean))];
+  if (clean.length === 0 || clean.some(n => n.toLowerCase() === "everyone")) return "Everyone";
+  return clean.join(",");
+}
+function toggleAssignee(current: string | undefined, person: string): string {
+  if (person === "Everyone") return "Everyone";
+  const names = parseAssignees(current).filter(n => n !== "Everyone");
+  return joinAssignees(names.includes(person)
+    ? names.filter(n => n !== person) : [...names, person]);
+}
+const assigneeLabel = (value?: string) => parseAssignees(value).join(", ") || "Everyone";
+const isAssignedTo = (item: BoardItem, person: string) =>
+  parseAssignees(item.assignedTo).includes(person);
+
+// Checkbox chips: tap members on/off; Everyone clears the rest.
+function AssigneeChips({ people, value, onChange, photos, ariaLabel }: {
+  people: string[]; value?: string; onChange: (next: string) => void;
+  photos: Record<string, string>; ariaLabel: string;
+}) {
+  const selected = parseAssignees(value);
+  return (
+    <div className="chips assignee-chips" role="group" aria-label={ariaLabel}>
+      {people.map(person => {
+        const active = selected.includes(person);
+        return (
+          <button key={person} type="button" aria-pressed={active}
+            className={active ? "chip person-chip active" : "chip person-chip"}
+            onClick={() => onChange(toggleAssignee(value, person))}>
+            <PersonAvatar name={person} small photo={photos[person]} />
+            {active ? "✓ " : ""}{person}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
 const VOICE_EXAMPLES = '"Dentist tomorrow 3pm" · "Add milk"';
 
 // Clean inline SVG mic in a colored circle (no emoji).
@@ -649,7 +694,7 @@ export default function App() {
   const shopFileRef = useRef<HTMLInputElement>(null);
   const [shopName, setShopName] = useState("");
   const [shopQty, setShopQty] = useState("");
-  const [shopBuyer, setShopBuyer] = useState<Person>("Everyone");
+  const [shopBuyer, setShopBuyer] = useState<string>("Everyone");
   const [checkDay, setCheckDay] = useState(6); // Saturday default
   const [checkTime, setCheckTime] = useState("10:00");
   const [priceCheckId, setPriceCheckId] = useState<string>("");
@@ -979,8 +1024,13 @@ export default function App() {
       // Mirror rename/remove locally; backend already updated its copies.
       const remap = (name?: string) => !name || name === "Everyone" ? name
         : renames[name] ?? (removed.includes(name) ? "Everyone" : name);
+      const remapAssignees = (value?: string) => joinAssignees(
+        parseAssignees(value)
+          .filter(n => n !== "Everyone" && !removed.includes(n))
+          .map(n => renames[n] ?? n));
       setItems(prev => prev.map(i => ({
-        ...i, person: remap(i.person) ?? "Everyone", assignedTo: remap(i.assignedTo),
+        ...i, person: remap(i.person) ?? "Everyone",
+        assignedTo: remapAssignees(i.assignedTo),
       })));
       setMemberPhotos(prev => {
         const photos: Record<string, string> = {};
@@ -1022,12 +1072,12 @@ export default function App() {
 
   const visible = useMemo(
     () => items.filter(i => i.category !== "shopping"
-      && (filter === "All" || i.person === filter || i.person === "Everyone" || i.assignedTo === filter))
+      && (filter === "All" || i.person === filter || i.person === "Everyone" || isAssignedTo(i, filter)))
                .sort((a, b) => (a.date + (a.time ?? "")).localeCompare(b.date + (b.time ?? ""))),
     [items, filter],
   );
   const selected = items.find(i => i.id === selectedId);
-  const needsOwner = items.filter(i => i.category !== "shopping" && !i.done && !i.assignedTo && i.person !== "Everyone").length;
+  const needsOwner = items.filter(i => i.category !== "shopping" && !i.done && parseAssignees(i.assignedTo).length === 0 && i.person !== "Everyone").length;
   const shoppingItems = items.filter(i => i.category === "shopping");
   const shoppingOpen = shoppingItems.filter(i => !i.done).length;
 
@@ -1132,7 +1182,7 @@ export default function App() {
     } else {
       setUndoItemId("");
       setToast(synced
-        ? `Saved — assigned to ${toSave.assignedTo || "Everyone"}`
+        ? `Saved — assigned to ${assigneeLabel(toSave.assignedTo)}`
         : "Saved on this phone (offline — will need re-adding when back online)");
     }
   }
@@ -1154,11 +1204,11 @@ export default function App() {
   // Mutations go to the backend when the item exists there (UUID id);
   // seed/offline-only items update locally. Failures fall back to local
   // update + offline flag so the board never blocks on the network.
-  async function assignOwner(item: BoardItem, person: Person) {
-    updateItem(item.id, { assignedTo: person });
-    setToast(`Assigned to ${person} — it's on ${person}'s board now`);
+  async function assignOwner(item: BoardItem, assignedTo: string) {
+    updateItem(item.id, { assignedTo });
+    setToast(`Assigned to ${assigneeLabel(assignedTo)}`);
     if (!isUuid(item.id)) return;
-    try { updateItem(item.id, toBoardItem(await apiAssignItem(item.id, person))); setOnline(true); }
+    try { updateItem(item.id, toBoardItem(await apiAssignItem(item.id, assignedTo))); setOnline(true); }
     catch { setOnline(false); }
   }
 
@@ -1550,13 +1600,12 @@ export default function App() {
               </select>
             </label>
           </div>
-          <div className="row">
-            <label>Amount<input value={draft.amount} onChange={e => setDraft({ ...draft, amount: e.target.value })} placeholder="$" /></label>
-            <label>Assign to
-              <select value={draft.assignedTo || "Everyone"} onChange={e => setDraft({ ...draft, assignedTo: e.target.value as Person })}>
-                {PEOPLE.map(p => <option key={p}>{p}</option>)}
-              </select>
-            </label>
+          <label>Amount<input value={draft.amount} onChange={e => setDraft({ ...draft, amount: e.target.value })} placeholder="$" /></label>
+          <div>
+            <span className="field-label">Assign to (tap one or more)</span>
+            <AssigneeChips people={PEOPLE} value={draft.assignedTo} photos={memberPhotos}
+              ariaLabel="Assign to"
+              onChange={next => setDraft({ ...draft, assignedTo: next })} />
           </div>
           <label>Action needed<input value={draft.actionNeeded} onChange={e => setDraft({ ...draft, actionNeeded: e.target.value })} placeholder="e.g. Pick up early" /></label>
           <label>Location<input value={draft.location} onChange={e => setDraft({ ...draft, location: e.target.value })} /></label>
@@ -1715,7 +1764,7 @@ export default function App() {
                 <button key={p} className={active ? "chip person-chip active" : "chip person-chip"}
                   onClick={() => setFilter(p)}>
                   {p !== "All" && <PersonAvatar name={p} small photo={memberPhotos[p]} />}
-                  {p}{p !== "All" ? ` (${items.filter(i => i.category !== "shopping" && !i.done && (i.person === p || i.assignedTo === p)).length})` : ""}
+                  {p}{p !== "All" ? ` (${items.filter(i => i.category !== "shopping" && !i.done && (i.person === p || isAssignedTo(i, p))).length})` : ""}
                 </button>
               );
             })}
@@ -1735,11 +1784,12 @@ export default function App() {
                       <span className="meta">{item.person} · {prettyDate(item.date)}{item.time ? ` · ${item.time}` : ""}{item.amount ? ` · ${item.amount}` : ""}</span>
                       {item.actionNeeded && <span className="meta">{item.actionNeeded}</span>}
                     </div>
-                    {item.assignedTo || item.person === "Everyone"
+                    {parseAssignees(item.assignedTo).length > 0 || item.person === "Everyone"
                       ? <span className="badge assigned">
-                          <PersonAvatar name={item.assignedTo || "Everyone"} small
-                            photo={memberPhotos[item.assignedTo || "Everyone"]} />
-                          ✓ {item.assignedTo || "Everyone"}
+                          {parseAssignees(item.assignedTo || "Everyone").map(name => (
+                            <PersonAvatar key={name} name={name} small photo={memberPhotos[name]} />
+                          ))}
+                          ✓ {assigneeLabel(item.assignedTo)}
                         </span>
                       : <span className="badge needs">Needs owner</span>}
                   </article>
@@ -1820,18 +1870,10 @@ export default function App() {
           {selected.amount && <p className="meta big">Amount: {selected.amount}</p>}
           {selected.actionNeeded && <p className="meta big">Action: {selected.actionNeeded}</p>}
           {selected.sourceText && <blockquote className="source"><span>Source</span>{selected.sourceText}</blockquote>}
-          <h3>Assign owner</h3>
-          <div className="chips">
-            {PEOPLE.map(p => {
-              const active = selected.assignedTo === p;
-              return (
-                <button key={p} className={active ? "chip person-chip active" : "chip person-chip"}
-                  onClick={() => void assignOwner(selected, p)}>
-                  <PersonAvatar name={p} small photo={memberPhotos[p]} />{p}
-                </button>
-              );
-            })}
-          </div>
+          <h3>Assign to (tap one or more)</h3>
+          <AssigneeChips people={PEOPLE} value={selected.assignedTo} photos={memberPhotos}
+            ariaLabel="Assign to"
+            onChange={next => void assignOwner(selected, next)} />
           <p className="note">{selected.category === "shopping" && !selected.date
               ? "Shopping item — no date, so no reminders. It stays on the shopping list until checked off."
               : "Reminders: day before + morning of (defaults)."}</p>
@@ -1865,13 +1907,11 @@ export default function App() {
               <input value={shopQty} onChange={e => setShopQty(e.target.value)}
                 placeholder="Qty" aria-label="Quantity" style={{ maxWidth: 80 }} />
             </div>
-            <div className="row shop-add-row">
-              <label className="shop-buyer">Who buys
-                <select value={shopBuyer} onChange={e => setShopBuyer(e.target.value as Person)}>
-                  {PEOPLE.map(person => <option key={person}>{person}</option>)}
-                </select>
-              </label>
-              <button className="primary" onClick={() => void addShoppingItem()}>Add to list</button>
+            <div className="shop-add-row">
+              <span className="field-label">Who buys (tap one or more)</span>
+              <AssigneeChips people={PEOPLE} value={shopBuyer} photos={memberPhotos}
+                ariaLabel="Who buys" onChange={setShopBuyer} />
+              <button className="primary wide" onClick={() => void addShoppingItem()}>Add to list</button>
             </div>
             <div className="row">
               <button disabled={extracting} onClick={() => shopFileRef.current?.click()}>
@@ -1911,7 +1951,7 @@ export default function App() {
                 <strong>{item.title}</strong>
                 <span className="meta">
                   {item.date ? `🗓 ${prettyDate(item.date)}${item.time ? ` · ${item.time}` : ""} · ` : ""}
-                  {`Buyer: ${item.assignedTo || "Everyone"}`}
+                  {`Buyer: ${assigneeLabel(item.assignedTo)}`}
                   {item.location ? ` · 📍 ${item.location}` : ""}
                   {item.amount ? ` · ${item.amount}` : ""}
                 </span>
@@ -1919,12 +1959,11 @@ export default function App() {
               </div>
               <div className="proposal-actions">
                 <button className="primary" onClick={() => void toggleDone(item, true)}>✓ Bought</button>
-                <select aria-label={`Buyer for ${item.title}`} value={item.assignedTo || "Everyone"}
-                  onChange={e => void assignOwner(item, e.target.value as Person)}>
-                  {PEOPLE.map(person => <option key={person}>{person}</option>)}
-                </select>
                 <button onClick={() => void removeItem(item, true)}>Delete</button>
               </div>
+              <AssigneeChips people={PEOPLE} value={item.assignedTo} photos={memberPhotos}
+                ariaLabel={`Buyer for ${item.title}`}
+                onChange={next => void assignOwner(item, next)} />
               {item.title !== "Check what's finished at home" && (
                 <button className="wide" aria-expanded={priceCheckId === item.id}
                   onClick={() => setPriceCheckId(priceCheckId === item.id ? "" : item.id)}>
@@ -1952,7 +1991,7 @@ export default function App() {
             <article key={item.id} className="card done">
               <div className="card-main">
                 <strong>{item.title}</strong>
-                <span className="meta">{item.assignedTo ? `Bought by ${item.assignedTo}` : "Bought"}</span>
+                <span className="meta">{item.assignedTo ? `Bought by ${assigneeLabel(item.assignedTo)}` : "Bought"}</span>
               </div>
               <button onClick={() => void toggleDone(item, true)}>Undo</button>
             </article>
@@ -2100,7 +2139,7 @@ export default function App() {
           {PEOPLE.map(p => (
             <article key={p} className="card static">
               <div className="card-main"><strong>{p}</strong>
-                <span className="meta">{items.filter(i => !i.done && i.person === p).length} for them · {items.filter(i => !i.done && i.assignedTo === p).length} assigned</span>
+                <span className="meta">{items.filter(i => !i.done && i.person === p).length} for them · {items.filter(i => !i.done && isAssignedTo(i, p)).length} assigned</span>
               </div>
               {p === "Everyone" ? (
                 <PersonAvatar name={p} photo={memberPhotos[p]} />
