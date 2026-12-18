@@ -120,7 +120,9 @@ The frontend talks to the live API by default; override with
 
 | Method | Path | Purpose |
 |---|---|---|
-| POST | `/api/families` | Create family, returns invite/login code |
+| POST | `/api/families` | Create family (`{name, members: [names], recoveryEmail?}` — at least one member), returns invite/login code + members |
+| GET | `/api/families/{familyId}` | Family + members (pre-members boards migrate names from their items/photos) |
+| PATCH | `/api/families/{familyId}/members` | Add/remove/rename members (`{members, renames}`; renames carry items/photos, removed → Everyone) |
 | GET | `/api/families/join/{code}` | Log in / join with family code |
 | GET | `/api/families/{familyId}/items` | List board items |
 | POST | `/api/families/{familyId}/items` | Add item |
