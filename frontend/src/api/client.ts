@@ -180,3 +180,27 @@ export function syncGoogle(
     body: JSON.stringify({ people, sources }),
   });
 }
+
+// --- Web push notifications (VAPID) ---
+// Public key comes from the backend; 503 there means push env vars
+// are not set yet and the UI says so plainly.
+export function getPushPublicKey(): Promise<{ publicKey: string }> {
+  return request<{ publicKey: string }>("/push/public-key");
+}
+
+export function subscribePush(
+  familyId: string,
+  subscription: { endpoint: string; keys: { p256dh: string; auth: string } },
+): Promise<{ subscribed: boolean }> {
+  return request<{ subscribed: boolean }>("/push/subscribe", {
+    method: "POST",
+    body: JSON.stringify({ familyId, endpoint: subscription.endpoint, keys: subscription.keys }),
+  });
+}
+
+export function unsubscribePush(endpoint: string): Promise<{ subscribed: boolean }> {
+  return request<{ subscribed: boolean }>("/push/unsubscribe", {
+    method: "POST",
+    body: JSON.stringify({ endpoint }),
+  });
+}
