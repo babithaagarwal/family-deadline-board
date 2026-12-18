@@ -92,9 +92,11 @@ const INSTALL_BANNER_DISMISSED_KEY = "snapnudge-install-banner-dismissed-v2";
 // Chrome/Android fires beforeinstallprompt once the PWA is installable;
 // capture it at module load (it can fire before the banner mounts, and
 // the banner remounts between start screen and board) so the banner's
-// Install button can trigger the real one-tap install prompt. Apple
-// blocks direct install on iOS, so there the button expands the
-// Share → Add to Home Screen steps instead.
+// "Add to Home Screen" button can trigger the real one-tap install
+// prompt on Android. The button wording is the same on every phone:
+// Apple blocks direct install on iOS (and Android without a captured
+// prompt can't one-tap either), so there the same button expands the
+// manual steps instead.
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
   userChoice: Promise<{ outcome: "accepted" | "dismissed" }>;
@@ -180,10 +182,7 @@ function InstallBanner() {
             <button type="button" className="install-banner-action"
               aria-expanded={showSteps}
               onClick={() => setShowSteps((s) => !s)}>
-              {showSteps ? "Hide steps"
-                : isIOS ? "Show iPhone steps"
-                : isAndroid ? "Show Android steps"
-                : "Show steps"}
+              {showSteps ? "Hide steps" : "Add to Home Screen"}
             </button>
             {showSteps && (isIOS ? (
               <ol className="install-banner-steps">
