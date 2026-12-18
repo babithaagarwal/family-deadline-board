@@ -50,6 +50,29 @@ function speechRecognitionCtor(): SpeechRecognitionCtor | undefined {
 
 const PEOPLE: Person[] = ["Babitha", "Suresh", "Aarushi", "Ishita", "Everyone"];
 const CATEGORIES: Category[] = ["school", "appointment", "bill", "coupon", "signup", "event", "shopping", "other"];
+
+const VOICE_EXAMPLES = '"Bhajan Saturday 6:30pm" · "Dentist Dec 22 12:20" · "Add milk"';
+
+function HowItWorks() {
+  const steps: [string, string][] = [
+    ["📸 Snap a notice", "Screenshot a school notice, invite, bill or coupon — AI reads the date for you."],
+    ["🎤 Say it", `Tap Say it and speak: ${VOICE_EXAMPLES}. Events save too.`],
+    ["✉️ Sync Gmail + Calendar", "Connect once and upcoming bills and events add themselves."],
+    ["👨‍👩‍👧‍👦 Shared board", "Everything lands sorted by person, on every family phone."],
+    ["🔔 Gentle nudge", "A reminder the day before and the morning of — no nagging."],
+    ["🛒 Shopping", "Add what's finished at home and tap Find best price before you buy."],
+  ];
+  return (
+    <div className="how-steps">
+      {steps.map(([title, text]) => (
+        <div key={title} className="how-step">
+          <strong>{title}</strong><span>{text}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 const STORAGE_KEY = "family-deadline-board-items-v1";
 const SYNC_KEY = "family-deadline-board-sync-v1";
 const FAMILY_ID_KEY = "family-deadline-board-family-id";
@@ -956,7 +979,7 @@ export default function App() {
       };
       rec.onend = () => setListening(false);
       setListening(true);
-      setVoiceNote("Listening… try \"add milk\" or \"what's due today\"");
+      setVoiceNote(`Listening… try ${VOICE_EXAMPLES}`);
       rec.start();
     } catch {
       setListening(false);
@@ -965,8 +988,8 @@ export default function App() {
   }
 
   const voiceButton = (
-    <button disabled={listening || extracting} onClick={startVoice}>
-      {listening ? "🎤 Listening…" : "🎤 Voice"}
+    <button className="primary big-btn" disabled={listening || extracting} onClick={startVoice}>
+      {listening ? "🎤 Listening…" : "🎤 Say it"}
     </button>
   );
 
@@ -1013,6 +1036,10 @@ export default function App() {
             <p className="subtitle">Snap a notice, get a gentle nudge. One shared board for the whole family — dates and reminders sorted by person.</p>
           </div>
         </header>
+        <section className="start-card how-card">
+          <h2>How SnapNudge works</h2>
+          <HowItWorks />
+        </section>
         <section className="start-card">
           <h2>Create your family board</h2>
           <label>Family name
@@ -1087,21 +1114,21 @@ export default function App() {
       {screen === "board" && (
         <>
           <section className="upload-card">
-            <div className="upload-title">📸 Add from a screenshot or photo</div>
-            <p>Screenshot a school notice, invite, bill or coupon — confident reads add themselves with a reminder.</p>
+            <div className="upload-title">Add in seconds — snap it or say it</div>
+            <p>Screenshot a school notice, invite, bill or coupon — or just say the event. Confident reads add themselves with a reminder.</p>
             <div className="row">
-              <button className="primary" disabled={extracting} onClick={() => fileRef.current?.click()}>
-                {extracting ? "Reading your notice…" : "Upload photo"}
+              <button className="primary big-btn" disabled={extracting} onClick={() => fileRef.current?.click()}>
+                {extracting ? "Reading your notice…" : "📸 Upload photo"}
               </button>
-              <button onClick={() => setScreen("add")}>Paste / manual add</button>
-            </div>
-            <div className="row" style={{ marginTop: 10 }}>
               {voiceButton}
+            </div>
+            <p className="note">🎤 Try: {VOICE_EXAMPLES} — or ask "what's due today".</p>
+            <div className="row" style={{ marginTop: 10 }}>
+              <button onClick={() => setScreen("add")}>Paste / manual add</button>
               <button onClick={() => setScreen("shopping")}>
                 🛒 Shopping{shoppingOpen > 0 ? ` (${shoppingOpen})` : ""}
               </button>
             </div>
-            <p className="note">🎤 Try: "add milk", "remind tomorrow 9", "what's due today", "shopping list".</p>
             {voiceNote && <p className="note" role="status">{voiceNote}</p>}
             <input ref={fileRef} type="file" accept="image/*" hidden onChange={e => void onPhoto(e.target.files?.[0])} />
             <p className="note">Your photo is sent to our AI service only to read the date and reminder.</p>
@@ -1147,7 +1174,7 @@ export default function App() {
           <h2>Add to the board</h2>
           <div className="upload-card">
             <div className="upload-title">📸 Screenshot or photo</div>
-            <button className="primary" disabled={extracting} onClick={() => fileRef.current?.click()}>
+            <button className="primary big-btn" disabled={extracting} onClick={() => fileRef.current?.click()}>
               {extracting ? "Reading your notice…" : "Upload photo"}
             </button>
             <input ref={fileRef} type="file" accept="image/*" hidden onChange={e => void onPhoto(e.target.files?.[0])} />
@@ -1155,7 +1182,7 @@ export default function App() {
           </div>
           <div className="upload-card">
             <div className="upload-title">🎤 Voice command</div>
-            <p>Say "add milk", "add eggs to shopping", "remind tomorrow 9", or "what's due today".</p>
+            <p>Say {VOICE_EXAMPLES} — or ask "what's due today".</p>
             {voiceButton}
             {voiceNote && <p className="note" role="status">{voiceNote}</p>}
             <p className="note">Voice uses your browser's speech recognition; the transcript is read by our AI like pasted text. On iPhone Safari this may not work — photo/paste always does.</p>
@@ -1432,6 +1459,10 @@ export default function App() {
         <section>
           <button className="link" onClick={() => setScreen("board")}>← Board</button>
           <h2>Family</h2>
+          <details className="how-details">
+            <summary>How SnapNudge works</summary>
+            <HowItWorks />
+          </details>
           <button className="primary wide" onClick={() => setScreen("automatic")}>Automatic sync — Gmail &amp; Calendar</button>
           {PEOPLE.map(p => (
             <article key={p} className="card">

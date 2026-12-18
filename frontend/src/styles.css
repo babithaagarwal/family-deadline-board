@@ -82,3 +82,16 @@ img, input, select, textarea, button { max-width: 100%; }
 .price-links a { display: block; text-align: center; padding: 10px 12px;
   border: 1px solid #c9d2e8; border-radius: 12px; background: #fff;
   color: #2563eb; font-weight: 600; text-decoration: none; }
+
+/* How SnapNudge works + big friendly buttons */
+button.big-btn { padding: 14px 16px; font-size: 17px; font-weight: 700; border-radius: 14px; }
+.how-card h2 { margin-bottom: 12px; }
+.how-steps { display: flex; flex-direction: column; gap: 10px; }
+.how-step { display: flex; flex-direction: column; gap: 2px; background: #f6f7fb;
+  border: 1px solid #e3e8f4; border-radius: 12px; padding: 10px 12px; }
+.how-step strong { font-size: 15px; }
+.how-step span { color: #5b6478; font-size: 14px; }
+.how-details { background: #fff; border: 1px solid #e3e8f4; border-radius: 14px;
+  padding: 12px 14px; margin: 0 0 12px; }
+.how-details summary { font-weight: 700; cursor: pointer; font-size: 16px; }
+.how-details .how-steps { margin-top: 12px; }
