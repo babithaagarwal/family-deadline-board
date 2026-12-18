@@ -28,17 +28,24 @@ public class RecoveryMailService {
   }
 
   public void sendFamilyCode(Family family) {
-    if (apiKey == null || apiKey.isBlank()) {
-      log.warn("RESEND_API_KEY is not set; cannot email family code for recovery");
-      return;
-    }
     String name = family.name == null || family.name.isBlank() ? "your family" : family.name;
     String subject = "Your Family Deadline Board code";
     String text = "Hi,\n\nThe family code for " + name + " is: " + family.inviteCode
         + "\n\nOpen https://family-deadline-board.vercel.app/ and choose "
         + "\"Log in with code\" to get back to your board.\n\n"
         + "If you did not request this, you can ignore this email.";
-    String json = "{\"from\":\"" + esc(mailFrom) + "\",\"to\":[\"" + esc(family.recoveryEmail)
+    sendEmail(family.recoveryEmail, subject, text);
+  }
+
+  // Generic sender reused by recovery + reminders. Returns true only when
+  // Resend accepts the email, so callers can mark reminders sent safely.
+  public boolean sendEmail(String to, String subject, String text) {
+    if (apiKey == null || apiKey.isBlank()) {
+      log.warn("RESEND_API_KEY is not set; cannot send email to {}", to);
+      return false;
+    }
+    if (to == null || to.isBlank()) return false;
+    String json = "{\"from\":\"" + esc(mailFrom) + "\",\"to\":[\"" + esc(to)
         + "\"],\"subject\":\"" + esc(subject) + "\",\"text\":\"" + esc(text) + "\"}";
     try {
       HttpRequest req = HttpRequest.newBuilder()
@@ -50,10 +57,14 @@ public class RecoveryMailService {
           .build();
       HttpResponse<String> res = http.send(req, HttpResponse.BodyHandlers.ofString());
       if (res.statusCode() >= 300) {
-        log.warn("Resend recovery email failed with status {}", res.statusCode());
+        log.warn("Resend email failed with status {} (subject: {})", res.statusCode(), subject);
+        return false;
       }
+      log.info("Email sent via Resend to {} (subject: {})", to, subject);
+      return true;
     } catch (Exception e) {
-      log.warn("Resend recovery email failed: {}", e.getMessage());
+      log.warn("Resend email failed (subject: {}): {}", subject, e.getMessage());
+      return false;
     }
   }
 
