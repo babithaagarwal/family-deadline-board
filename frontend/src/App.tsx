@@ -1438,7 +1438,8 @@ export default function App() {
           </section>
 
           <nav className="chips person-row" aria-label="Filter by person">
-            {(["All", ...PEOPLE] as const).map(p => {
+            {/* No Everyone chip: All covers it. Everyone stays an owner/badge/dropdown value. */}
+            {(["All", ...PEOPLE.filter(p => p !== "Everyone")] as const).map(p => {
               const active = filter === p;
               return (
                 <button key={p} className={active ? "chip person-chip active" : "chip person-chip"}
