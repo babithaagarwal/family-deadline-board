@@ -31,7 +31,8 @@ whole family by default, school-first, and simple enough to open for
 ## Features (v1)
 
 - Board: Today / This week / Later, per-person filter chips, needs-owner badges
-- Add: photo/screenshot upload with preview, paste-text draft, manual add
+- Add: photo/screenshot upload with AI extraction (Gemini) + preview,
+  paste-text AI extraction, manual add; heuristic/manual fallback if AI is down
 - Confirm-before-save with source text
 - Item detail: assign owner, mark done, delete
 - Family screen: members, counts, invite/login code with copy button
@@ -86,19 +87,20 @@ The frontend talks to the live API by default; override with
 | PATCH | `/api/items/{id}/assign` | Assign owner |
 | PATCH | `/api/items/{id}/done` | Toggle done |
 | DELETE | `/api/items/{id}` | Delete item |
-| POST | `/api/extract/text` | Extraction draft (placeholder) |
+| POST | `/api/extract/photo` | AI extraction draft from photo/screenshot (Gemini) |
+| POST | `/api/extract/text` | AI extraction draft from pasted text (Gemini) |
 
 ## Privacy
 
 - Kids: first names/nicknames only, no birthdates in v1.
 - No ads, no selling data.
-- Source images are used only to extract the deadline; AI image processing
-  will be disclosed before first upload when live extraction ships.
+- Source images are sent to Google Gemini only to extract the deadline;
+  this is disclosed in the app at the upload button. Images are not stored.
 - Secrets live in environment variables only, never in git.
 
 ## Roadmap
 
-- [ ] Real AI photo extraction (vision model, server-side)
+- [x] Real AI photo extraction (Google Gemini `gemini-2.0-flash`, server-side; backend needs `GEMINI_API_KEY`. Photo + pasted text, confirm-before-save, manual fallback if AI is unavailable)
 - [x] Email recovery for forgotten family codes (code emailed via Resend; backend needs `RESEND_API_KEY`, optional `MAIL_FROM` with a verified sender domain). Email login still planned.
 - [ ] Live Gmail + Google Calendar sync (propose, never auto-save)
 - [ ] Push reminders
