@@ -1194,7 +1194,7 @@ export default function App() {
             <input ref={fileRef} type="file" accept="image/*" hidden onChange={e => void onPhoto(e.target.files?.[0])} />
           </section>
 
-          <nav className="chips" aria-label="Filter by person">
+          <nav className="chips person-row" aria-label="Filter by person">
             {(["All", ...PEOPLE] as const).map(p => {
               const active = filter === p;
               return (
@@ -1570,7 +1570,7 @@ export default function App() {
 
           <section className="settings-card">
             <h3>Phone notifications</h3>
-            <p className="note">Get a pop-up on this phone day before + morning of, for every item not done. On iPhone: tap Share → Add to Home Screen first, open the app from the home-screen icon, then enable here (Apple only allows notifications for home-screen apps).</p>
+            <p className="note">Get a pop-up on this phone day before + morning of, for every item not done. On iPhone: tap Share → Add to Home Screen first, open the app from the home-screen icon, then enable here (Apple only allows notifications for home-screen apps). On Android, Chrome supports both voice commands and phone notifications — just enable here and allow when asked.</p>
             {pushEnabled ? (
               <button className="wide" disabled={pushBusy} onClick={() => void handleDisablePush()}>
                 {pushBusy ? "Turning off…" : "✓ Phone notifications on — tap to turn off"}
