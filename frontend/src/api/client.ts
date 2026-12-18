@@ -206,6 +206,29 @@ export function unsubscribePush(endpoint: string): Promise<{ subscribed: boolean
   });
 }
 
+// --- Family member photos ---
+// One small JPEG data URL per person, shared across the family's phones.
+export function listMemberPhotos(familyId: string): Promise<Record<string, string>> {
+  return request<Record<string, string>>(`/families/${familyId}/photos`);
+}
+
+export function setMemberPhoto(
+  familyId: string, person: string, photo: string,
+): Promise<{ person: string; saved: string }> {
+  return request(`/families/${familyId}/photos/${encodeURIComponent(person)}`, {
+    method: "PUT",
+    body: JSON.stringify({ photo }),
+  });
+}
+
+export function deleteMemberPhoto(
+  familyId: string, person: string,
+): Promise<{ removed: string }> {
+  return request(`/families/${familyId}/photos/${encodeURIComponent(person)}`, {
+    method: "DELETE",
+  });
+}
+
 // --- In-app feedback ---
 // Sends a help/suggestion message to Babitha by email (backend Resend).
 export function sendFeedback(
