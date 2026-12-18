@@ -41,7 +41,7 @@ whole family by default, school-first, and simple enough to open for
   paste-text AI extraction, manual add; heuristic/manual fallback if AI is down
 - Auto-save for confident extractions (≥0.85, title+date) with Undo;
   confirm-before-save with source text for everything else
-- Item detail: assign owner, mark done, delete
+- Item detail: assign to one or more members (checkbox chips; Everyone = whole family), mark done, delete
 - Menu (☰): How it works, Shopping, Connect Gmail/Calendar, board
   members/counts, family code share with copy button
 - Settings (⚙️): phone notifications, recovery email, Gmail/Calendar
@@ -126,7 +126,7 @@ The frontend talks to the live API by default; override with
 | GET | `/api/families/join/{code}` | Log in / join with family code |
 | GET | `/api/families/{familyId}/items` | List board items |
 | POST | `/api/families/{familyId}/items` | Add item |
-| PATCH | `/api/items/{id}/assign` | Assign owner |
+| PATCH | `/api/items/{id}/assign` | Assign members (comma-separated `assignedTo`, or `Everyone`) |
 | PATCH | `/api/items/{id}/done` | Toggle done |
 | DELETE | `/api/items/{id}` | Delete item |
 | POST | `/api/extract/photo` | AI extraction draft from photo/screenshot (Gemini) |
