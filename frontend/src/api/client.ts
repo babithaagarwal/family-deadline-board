@@ -10,6 +10,7 @@ export interface ApiFamily {
   name?: string | null;
   inviteCode: string;
   recoveryEmail?: string | null;
+  members?: string[] | null;
 }
 
 // Backend BoardItem as serialized by Jackson. LocalDate/LocalTime may arrive
@@ -67,10 +68,30 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   }
 }
 
-export function createFamily(name: string, recoveryEmail?: string): Promise<ApiFamily> {
+export function createFamily(
+  name: string, recoveryEmail: string | undefined, members: string[],
+): Promise<ApiFamily> {
   return request<ApiFamily>("/families", {
     method: "POST",
-    body: JSON.stringify({ name, recoveryEmail: recoveryEmail?.trim() || undefined }),
+    body: JSON.stringify({
+      name, members, recoveryEmail: recoveryEmail?.trim() || undefined,
+    }),
+  });
+}
+
+export function getFamily(familyId: string): Promise<ApiFamily> {
+  return request<ApiFamily>(`/families/${familyId}`);
+}
+
+// Add / remove / rename members. Renames map old name -> new name so the
+// backend can carry items and photos over; removed members' items fall
+// back to Everyone.
+export function updateMembers(
+  familyId: string, members: string[], renames: Record<string, string>,
+): Promise<ApiFamily> {
+  return request<ApiFamily>(`/families/${familyId}/members`, {
+    method: "PATCH",
+    body: JSON.stringify({ members, renames }),
   });
 }
 
