@@ -26,4 +26,7 @@ public class BoardController {
   @PatchMapping("/items/{id}/done") public BoardItem done(@PathVariable UUID id){
     BoardItem item=items.findById(id).orElseThrow(); item.done=!item.done; return items.save(item);
   }
+  @DeleteMapping("/items/{id}") public void delete(@PathVariable UUID id){
+    items.deleteById(id);
+  }
 }
