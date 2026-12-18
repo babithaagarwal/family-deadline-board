@@ -42,7 +42,10 @@ whole family by default, school-first, and simple enough to open for
 - Auto-save for confident extractions (≥0.85, title+date) with Undo;
   confirm-before-save with source text for everything else
 - Item detail: assign owner, mark done, delete
-- Family screen: members, counts, invite/login code with copy button
+- Menu (☰): How it works, Shopping, Connect Gmail/Calendar, board
+  members/counts, family code share with copy button
+- Settings (⚙️): phone notifications, recovery email, Gmail/Calendar
+  sync choices, switch family board
 - Automatic sync screen: Gmail-only, Calendar-only, or both (toggles,
   both on by default; connect requests only the ticked read-only
   scopes); Sync now auto-saves dates and reminders from the ticked sources
@@ -71,7 +74,7 @@ whole family by default, school-first, and simple enough to open for
   locally by toast + speech. Unsupported browsers (incl. iOS Safari,
   where recognition is spotty) get a plain explanation and photo/paste
   still works
-- Phone notifications (web push/VAPID): Family screen → Enable phone
+- Phone notifications (web push/VAPID): Settings → Enable phone
   notifications; pop-ups day before + morning of alongside email.
   iPhone needs Add to Home Screen first (see
   `docs/push-notifications-setup.md`; VAPID keys auto-generated and
