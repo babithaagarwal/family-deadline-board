@@ -138,7 +138,7 @@ function isValidIsoDate(date: string | undefined): boolean {
   return d.getUTCFullYear() === y && d.getUTCMonth() === m - 1 && d.getUTCDate() === day;
 }
 
-// Dedupe key for sync auto-save: same deadline = same normalized
+// Dedupe key for sync auto-save: same item = same normalized
 // title (case/punctuation/spacing-insensitive) on the same date.
 function dedupeKey(title: string, date: string): string {
   const normalized = title.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
@@ -813,8 +813,8 @@ export default function App() {
       <main className="app">
         <header className="topbar">
           <div>
-            <h1>Family Deadline Board</h1>
-            <p className="subtitle">One shared board for the whole family — deadlines sorted by person.</p>
+            <h1>Family Board</h1>
+            <p className="subtitle">One shared board for the whole family — dates and reminders sorted by person.</p>
           </div>
         </header>
         <section className="start-card">
@@ -871,7 +871,7 @@ export default function App() {
     <main className="app">
       <header className="topbar">
         <div>
-          <h1>Family Deadline Board</h1>
+          <h1>Family Board</h1>
           <p className="subtitle">{needsOwner > 0 ? `${needsOwner} need${needsOwner === 1 ? "s" : ""} an owner` : "Everything has an owner ✓"}</p>
         </div>
         <button className="ghost" onClick={() => { setScreen("family"); void refreshPushState(); }}>Family</button>
@@ -900,7 +900,7 @@ export default function App() {
               <button onClick={() => setScreen("add")}>Paste / manual add</button>
             </div>
             <input ref={fileRef} type="file" accept="image/*" hidden onChange={e => void onPhoto(e.target.files?.[0])} />
-            <p className="note">Your photo is sent to our AI service only to read the deadline.</p>
+            <p className="note">Your photo is sent to our AI service only to read the date and reminder.</p>
             <button className="link" onClick={() => setScreen("automatic")}>Prefer automatic? Connect Gmail &amp; Google Calendar</button>
           </section>
 
@@ -940,14 +940,14 @@ export default function App() {
       {screen === "add" && (
         <section>
           <button className="link" onClick={() => setScreen("board")}>← Board</button>
-          <h2>Add a deadline</h2>
+          <h2>Add to the board</h2>
           <div className="upload-card">
             <div className="upload-title">📸 Screenshot or photo</div>
             <button className="primary" disabled={extracting} onClick={() => fileRef.current?.click()}>
               {extracting ? "Reading your notice…" : "Upload photo"}
             </button>
             <input ref={fileRef} type="file" accept="image/*" hidden onChange={e => void onPhoto(e.target.files?.[0])} />
-            <p className="note">Your photo is sent to our AI service only to read the deadline.</p>
+            <p className="note">Your photo is sent to our AI service only to read the date and reminder.</p>
           </div>
           <label className="block">Or paste the notice text
             <textarea rows={5} value={pasteText} onChange={e => setPasteText(e.target.value)} placeholder="Paste a school notice, bill, coupon…" />
@@ -964,7 +964,7 @@ export default function App() {
       {screen === "confirm" && (
         <section>
           <button className="link" onClick={() => setScreen("board")}>← Board</button>
-          <h2>Confirm deadline</h2>
+          <h2>Confirm details</h2>
           {extracting ? (
             <p className="note" role="status">⏳ Reading your notice…</p>
           ) : draft.aiRead ? (
@@ -1021,7 +1021,7 @@ export default function App() {
         <section>
           <button className="link" onClick={() => setScreen("board")}>← Board</button>
           <h2>Automatic sync</h2>
-          <p className="note">Pick <strong>Gmail only, Calendar only, or both</strong> — read-only, and Google only asks for what you tick. Deadlines with a title and date <strong>auto-save to the board</strong> (duplicates skipped) with Undo; anything missing a title or date waits below for Add or Dismiss.</p>
+          <p className="note">Pick <strong>Gmail only, Calendar only, or both</strong> — read-only, and Google only asks for what you tick. Items with a title and date <strong>auto-save to the board</strong> (duplicates skipped) with Undo; anything missing a title or date waits below for Add or Dismiss.</p>
           <div className="connect-card">
             <div><strong>✉️ Gmail + 📅 Google Calendar</strong><p>Recent school notices, bills, coupons and RSVPs from Gmail, and upcoming calendar events, land on the board below — only from the sources you tick.</p></div>
             <label className="source-toggle">
@@ -1080,7 +1080,7 @@ export default function App() {
           {proposals.map((proposal, index) => (
             <article key={`${proposal.source}-${index}`} className="card proposal-card">
               <div className="card-main">
-                <strong>{proposal.title || "Untitled deadline"}</strong>
+                <strong>{proposal.title || "Untitled item"}</strong>
                 <span className="meta">
                   {proposal.source === "gmail" ? "✉️ Gmail" : "📅 Calendar"} · {proposal.person || "Everyone"} · {proposal.category}
                   {proposal.date ? ` · ${prettyDate(proposal.date)}` : ""}{proposal.time ? ` · ${proposal.time}` : ""}
@@ -1096,9 +1096,9 @@ export default function App() {
               </div>
             </article>
           ))}
-          <p className="note">Privacy: read-only access, only for what you tick ({syncGmail ? "gmail.readonly" : ""}{syncGmail && syncCalendar ? " + " : ""}{syncCalendar ? "calendar.readonly" : ""}{googleSources.length === 0 ? "nothing ticked yet" : ""}). {syncGmail ? "We read recent deadline-ish mail " : ""}{syncGmail && syncCalendar ? "and " : ""}{syncCalendar ? "the next 30 days of events " : ""}only to find deadlines. Confident items (title + date) auto-save to the board with Undo and duplicates are skipped; mail/events themselves are not stored. To add a source later, tick it and reconnect.</p>
+          <p className="note">Privacy: read-only access, only for what you tick ({syncGmail ? "gmail.readonly" : ""}{syncGmail && syncCalendar ? " + " : ""}{syncCalendar ? "calendar.readonly" : ""}{googleSources.length === 0 ? "nothing ticked yet" : ""}). {syncGmail ? "We read recent school, bill, and reminder mail " : ""}{syncGmail && syncCalendar ? "and " : ""}{syncCalendar ? "the next 30 days of events " : ""}only to find dates and reminders. Confident items (title + date) auto-save to the board with Undo and duplicates are skipped; mail/events themselves are not stored. To add a source later, tick it and reconnect.</p>
           <details><summary>How it works</summary>
-            <p>Tick Gmail, Calendar, or both, connect once with Google, and tap Sync now. Deadlines with a title and date auto-save with Undo (duplicates skipped), just like a confident screenshot read; anything missing a title or date waits for Add or Dismiss.</p>
+            <p>Tick Gmail, Calendar, or both, connect once with Google, and tap Sync now. Items with a title and date auto-save with Undo (duplicates skipped), just like a confident screenshot read; anything missing a title or date waits for Add or Dismiss.</p>
           </details>
         </section>
       )}
