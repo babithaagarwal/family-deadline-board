@@ -10,15 +10,15 @@ import {
 } from "./api/client";
 
 type Person = "Babitha" | "Suresh" | "Aarushi" | "Ishita" | "Everyone";
-type Category = "school" | "appointment" | "bill" | "coupon" | "signup" | "event" | "other";
-type Screen = "board" | "add" | "confirm" | "item" | "family" | "automatic";
+type Category = "school" | "appointment" | "bill" | "coupon" | "signup" | "event" | "shopping" | "other";
+type Screen = "board" | "add" | "confirm" | "item" | "family" | "automatic" | "shopping";
 
 interface BoardItem {
   id: string;
   title: string;
   person: string;
   category: Category;
-  date: string; // yyyy-mm-dd
+  date: string; // yyyy-mm-dd, or "" for shopping items (no date)
   time?: string;
   location?: string;
   amount?: string;
@@ -28,8 +28,28 @@ interface BoardItem {
   sourceText?: string;
 }
 
+// Web Speech API (Chrome/Edge/Android; iOS Safari support is spotty —
+// the mic button explains when it's unavailable).
+interface SpeechRecognitionResultLike { 0: { transcript: string }; isFinal: boolean; }
+interface SpeechRecognitionEventLike { results: ArrayLike<SpeechRecognitionResultLike>; }
+interface SpeechRecognitionLike {
+  lang: string; interimResults: boolean; maxAlternatives: number;
+  onresult: ((e: SpeechRecognitionEventLike) => void) | null;
+  onerror: (() => void) | null;
+  onend: (() => void) | null;
+  start: () => void; stop: () => void;
+}
+type SpeechRecognitionCtor = new () => SpeechRecognitionLike;
+function speechRecognitionCtor(): SpeechRecognitionCtor | undefined {
+  const w = window as unknown as {
+    SpeechRecognition?: SpeechRecognitionCtor;
+    webkitSpeechRecognition?: SpeechRecognitionCtor;
+  };
+  return w.SpeechRecognition ?? w.webkitSpeechRecognition;
+}
+
 const PEOPLE: Person[] = ["Babitha", "Suresh", "Aarushi", "Ishita", "Everyone"];
-const CATEGORIES: Category[] = ["school", "appointment", "bill", "coupon", "signup", "event", "other"];
+const CATEGORIES: Category[] = ["school", "appointment", "bill", "coupon", "signup", "event", "shopping", "other"];
 const STORAGE_KEY = "family-deadline-board-items-v1";
 const SYNC_KEY = "family-deadline-board-sync-v1";
 const FAMILY_ID_KEY = "family-deadline-board-family-id";
@@ -72,7 +92,7 @@ function normalizeDate(value: string | number[] | null | undefined): string {
     const [y, m, d] = value;
     return `${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
   }
-  return value ? value.slice(0, 10) : iso(0);
+  return value ? value.slice(0, 10) : ""; // shopping items have no date
 }
 
 function normalizeTime(value: string | number[] | null | undefined): string | undefined {
@@ -118,6 +138,7 @@ const isUuid = (id: string) =>
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
 
 function sectionFor(date: string): "Today" | "This week" | "Later" {
+  if (!date) return "Later"; // shopping items are filtered off the board anyway
   const today = iso(0);
   const weekEnd = iso(7);
   if (date <= today) return "Today";
@@ -126,6 +147,7 @@ function sectionFor(date: string): "Today" | "This week" | "Later" {
 }
 
 function prettyDate(date: string): string {
+  if (!date) return "Shopping list";
   const d = new Date(date + "T12:00:00");
   return d.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
 }
@@ -170,12 +192,14 @@ function draftFromText(text: string): Draft {
     /coupon|% off|expires/.test(lower) ? "coupon" :
     /appointment|doctor|dentist|ortho/.test(lower) ? "appointment" :
     /sign.?up|register/.test(lower) ? "signup" :
-    /invite|invitation|party|bhajan|birthday|wedding|celebration|join us/.test(lower) ? "event" : "school";
+    /invite|invitation|party|bhajan|birthday|wedding|celebration|join us/.test(lower) ? "event" :
+    /grocer|shopping|ran out|buy |milk|rice|eggs|bread/.test(lower) ? "shopping" : "school";
   const timeMatch = text.match(/(\d{1,2}:\d{2}\s*(?:am|pm)?)/i);
   const amountMatch = text.match(/\$[\d,]+(?:\.\d{2})?/);
   const firstLine = text.trim().split("\n")[0]?.slice(0, 80) ?? "";
   return {
     ...emptyDraft(), title: firstLine, person, category,
+    date: category === "shopping" ? "" : iso(1),
     time: timeMatch ? timeMatch[1] : "", amount: amountMatch ? amountMatch[0] : "",
     sourceText: text.trim(),
   };
@@ -188,7 +212,8 @@ function draftFromExtraction(result: ExtractionDraft, imageUrl?: string): Draft 
     ? (result.person as Person) : "Everyone";
   const category = (CATEGORIES as string[]).includes(result.category)
     ? (result.category as Category) : "other";
-  const date = /^\d{4}-\d{2}-\d{2}$/.test(result.date) ? result.date : iso(1);
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(result.date)
+    ? result.date : category === "shopping" ? "" : iso(1);
   const time = /^\d{1,2}:\d{2}$/.test(result.time) ? result.time : "";
   return {
     ...emptyDraft(),
@@ -301,6 +326,12 @@ export default function App() {
   const [pushBusy, setPushBusy] = useState(false);
   const [pushMessage, setPushMessage] = useState("");
   const fileRef = useRef<HTMLInputElement>(null);
+  const shopFileRef = useRef<HTMLInputElement>(null);
+  const [shopName, setShopName] = useState("");
+  const [shopQty, setShopQty] = useState("");
+  const [shopBuyer, setShopBuyer] = useState<Person | "">("Everyone");
+  const [listening, setListening] = useState(false);
+  const [voiceNote, setVoiceNote] = useState("");
 
   // Returning from Google consent: /?google=connected|error
   useEffect(() => {
@@ -525,12 +556,15 @@ export default function App() {
   }, [toast, undoItemId]);
 
   const visible = useMemo(
-    () => items.filter(i => filter === "All" || i.person === filter || i.person === "Everyone" || i.assignedTo === filter)
+    () => items.filter(i => i.category !== "shopping"
+      && (filter === "All" || i.person === filter || i.person === "Everyone" || i.assignedTo === filter))
                .sort((a, b) => (a.date + (a.time ?? "")).localeCompare(b.date + (b.time ?? ""))),
     [items, filter],
   );
   const selected = items.find(i => i.id === selectedId);
-  const needsOwner = items.filter(i => !i.done && !i.assignedTo).length;
+  const needsOwner = items.filter(i => i.category !== "shopping" && !i.done && !i.assignedTo).length;
+  const shoppingItems = items.filter(i => i.category === "shopping");
+  const shoppingOpen = shoppingItems.filter(i => !i.done).length;
 
   // Confident AI reads (invites especially) save straight to the board
   // with an Undo toast; anything shaky still goes to confirm first.
@@ -538,7 +572,8 @@ export default function App() {
     const extracted = draftFromExtraction(result, imageUrl);
     const confident = (result.confidence ?? 0) >= 0.85
       && extracted.title.trim() !== ""
-      && /^\d{4}-\d{2}-\d{2}$/.test(result.date);
+      && (extracted.category === "shopping"
+        || /^\d{4}-\d{2}-\d{2}$/.test(result.date));
     if (confident) {
       await saveDraft(extracted, true);
     } else {
@@ -547,20 +582,23 @@ export default function App() {
     }
   }
 
-  async function onPhoto(file: File | undefined) {
+  async function onPhoto(file: File | undefined, mode?: "shopping") {
     if (!file || extracting) return;
     setExtracting(true); setExtractNote("");
     let imageUrl = "";
     try {
       const photo = await readPhotoForExtraction(file);
       imageUrl = photo.imageUrl;
-      const result = await extractPhoto(photo.base64, photo.mimeType, iso(0), [...PEOPLE]);
+      const result = await extractPhoto(photo.base64, photo.mimeType, iso(0), [...PEOPLE], mode);
       await handleExtraction(result, imageUrl);
     } catch {
       // AI unavailable/failed: manual confirm with a clear note.
       if (!imageUrl) imageUrl = URL.createObjectURL(file);
       setDraft({
         ...emptyDraft(), imageUrl,
+        category: mode === "shopping" ? "shopping" : "school",
+        date: mode === "shopping" ? "" : iso(1),
+        actionNeeded: mode === "shopping" ? "Buy" : "",
         sourceText: `Photo: ${file.name}`,
       });
       setScreen("confirm");
@@ -568,6 +606,7 @@ export default function App() {
     } finally {
       setExtracting(false);
       if (fileRef.current) fileRef.current.value = "";
+      if (shopFileRef.current) shopFileRef.current.value = "";
     }
   }
 
@@ -603,7 +642,7 @@ export default function App() {
       try {
         const created = await apiAddItem(familyId, {
           title: localItem.title, person: localItem.person, category: localItem.category,
-          date: localItem.date, time: timeForApi(toSave.time),
+          date: localItem.date || undefined, time: timeForApi(toSave.time),
           location: localItem.location, amount: localItem.amount,
           actionNeeded: localItem.actionNeeded,
           assignedTo: localItem.assignedTo || undefined,
@@ -616,10 +655,12 @@ export default function App() {
     }
     setItems(prev => [...prev, saved]);
     setDraft(emptyDraft()); setPasteText(""); setExtractNote("");
-    setScreen("board");
+    setScreen(saved.category === "shopping" ? "shopping" : "board");
     if (auto && synced) {
       setUndoItemId(saved.id);
-      setToast(`Added ✓ ${saved.title} — reminder set day before + morning of`);
+      setToast(saved.category === "shopping"
+        ? `Added ✓ ${saved.title} to the shopping list`
+        : `Added ✓ ${saved.title} — reminder set day before + morning of`);
     } else if (auto) {
       setUndoItemId(saved.id);
       setToast(`Added ✓ ${saved.title} on this phone (offline — reminder starts once synced)`);
@@ -656,17 +697,18 @@ export default function App() {
     catch { setOnline(false); }
   }
 
-  async function toggleDone(item: BoardItem) {
+  async function toggleDone(item: BoardItem, stay = false) {
     updateItem(item.id, { done: !item.done });
-    setScreen("board");
+    if (!stay) setScreen("board");
     if (!isUuid(item.id)) return;
     try { updateItem(item.id, toBoardItem(await toggleDoneItem(item.id))); setOnline(true); }
     catch { setOnline(false); }
   }
 
-  async function removeItem(item: BoardItem) {
+  async function removeItem(item: BoardItem, stay = false) {
     setItems(prev => prev.filter(i => i.id !== item.id));
-    setScreen("board"); setToast("Deleted");
+    if (!stay) setScreen("board");
+    setToast("Deleted");
     if (!isUuid(item.id)) return;
     try { await apiDeleteItem(item.id); setOnline(true); }
     catch { setOnline(false); }
@@ -774,6 +816,139 @@ export default function App() {
     }
   }
 
+  async function addShoppingItem() {
+    const name = shopName.trim();
+    if (!name) { setToast("What do you need to buy?"); return; }
+    const qty = shopQty.trim();
+    setShopName(""); setShopQty("");
+    await saveDraft({
+      ...emptyDraft(),
+      title: qty ? `${name} × ${qty}` : name,
+      person: "Everyone", category: "shopping", date: "",
+      actionNeeded: "Buy", assignedTo: shopBuyer,
+      sourceText: "Added to shopping list",
+    });
+  }
+
+  // Frequent staples as one-tap chips; recent bought (done) items join
+  // the chips too, so the list learns the household's usuals.
+  const FREQUENT = ["Milk", "Eggs", "Bread", "Rice", "Dal", "Oil", "Soap", "Detergent", "Curd", "Onions", "Potatoes", "Toilet paper"];
+  const frequentChips = [...new Set([
+    ...shoppingItems.filter(i => i.done).map(i => i.title.replace(/\s*×.*$/, "").trim()),
+    ...FREQUENT,
+  ])].filter(name => name
+    && !shoppingItems.some(i => !i.done
+      && i.title.replace(/\s*×.*$/, "").trim().toLowerCase() === name.toLowerCase()))
+    .slice(0, 14);
+
+  async function quickAddShopping(name: string) {
+    await saveDraft({
+      ...emptyDraft(), title: name, person: "Everyone",
+      category: "shopping", date: "", actionNeeded: "Buy",
+      assignedTo: shopBuyer, sourceText: "Quick add — finished at home",
+    }, true);
+  }
+
+  // Weekly nudge to check what's finished: a dated shopping item due
+  // next Saturday 10am, so existing day-before + morning-of email/push
+  // reminders fire. No duplicate if one is already open.
+  async function addWeeklyCheck() {
+    const existing = items.find(i => i.category === "shopping" && !i.done
+      && i.title === "Check what's finished at home" && i.date >= iso(0));
+    if (existing) {
+      setToast(`Already set ✓ ${prettyDate(existing.date)} 10:00 — reminder day before + morning of`);
+      return;
+    }
+    const now = new Date();
+    let offset = (6 - now.getDay() + 7) % 7; // days until Saturday
+    if (offset === 0 && now.getHours() >= 10) offset = 7;
+    await saveDraft({
+      ...emptyDraft(), title: "Check what's finished at home",
+      person: "Everyone", category: "shopping", date: iso(offset),
+      time: "10:00", actionNeeded: "Check kitchen & bathroom — add finished items to the shopping list",
+      assignedTo: "Everyone", sourceText: "Weekly shopping check",
+    }, true);
+  }
+
+  function speak(text: string) {
+    try {
+      if ("speechSynthesis" in window) {
+        window.speechSynthesis.cancel();
+        window.speechSynthesis.speak(new SpeechSynthesisUtterance(text));
+      }
+    } catch { /* toast/note still shows it */ }
+  }
+
+  // "What's due today" / shopping list answered locally; anything else
+  // goes through the same AI text extraction as paste (auto-save when
+  // confident, confirm otherwise).
+  async function handleVoice(transcript: string) {
+    const lower = transcript.toLowerCase();
+    setVoiceNote(`Heard: "${transcript}"`);
+    if (/what.*(due|on).*(today)|today.*(due|plan)/.test(lower)) {
+      const due = items.filter(i => i.category !== "shopping" && !i.done && i.date && i.date <= iso(0));
+      const text = due.length === 0
+        ? "Nothing due today. You're all caught up."
+        : `Due today: ${due.map(i => i.title + (i.time ? ` at ${i.time}` : "")).join("; ")}.`;
+      setVoiceNote(text); setToast(text); speak(text);
+      return;
+    }
+    if (/shopping list|need to buy|what.*buy/.test(lower)) {
+      const open = shoppingItems.filter(i => !i.done);
+      const text = open.length === 0
+        ? "Shopping list is empty."
+        : `Shopping list: ${open.map(i => i.title).join(", ")}.`;
+      setVoiceNote(text); setToast(text); speak(text);
+      setScreen("shopping");
+      return;
+    }
+    setExtracting(true); setExtractNote("");
+    try {
+      const result = await extractText(transcript, iso(0), [...PEOPLE]);
+      await handleExtraction(result);
+    } catch {
+      setDraft(draftFromText(transcript));
+      setExtractNote("AI couldn't read that — drafted from keywords instead. Check every field.");
+      setScreen("confirm");
+    } finally { setExtracting(false); }
+  }
+
+  function startVoice() {
+    const Ctor = speechRecognitionCtor();
+    if (!Ctor) {
+      setVoiceNote("Voice isn't supported in this browser. On iPhone, Safari voice recognition is limited — try Chrome, or use photo/paste add. You can still type below.");
+      setScreen("add");
+      return;
+    }
+    try {
+      const rec = new Ctor();
+      rec.lang = "en-US";
+      rec.interimResults = false;
+      rec.maxAlternatives = 1;
+      rec.onresult = e => {
+        const transcript = e.results[0]?.[0]?.transcript?.trim() ?? "";
+        if (transcript) void handleVoice(transcript);
+      };
+      rec.onerror = () => {
+        setListening(false);
+        setVoiceNote("Didn't catch that — check microphone permission and try again.");
+      };
+      rec.onend = () => setListening(false);
+      setListening(true);
+      setVoiceNote("Listening… try \"add milk\" or \"what's due today\"");
+      rec.start();
+    } catch {
+      setListening(false);
+      setVoiceNote("Voice couldn't start — check microphone permission and try again.");
+    }
+  }
+
+  const voiceButton = (
+    <button disabled={listening || extracting} onClick={startVoice}>
+      {listening ? "🎤 Listening…" : "🎤 Voice"}
+    </button>
+  );
+
   const draftForm = (
     <div className="form">
       {draft.imageUrl && <img className="preview" src={draft.imageUrl} alt="Uploaded notice" />}
@@ -813,8 +988,8 @@ export default function App() {
       <main className="app">
         <header className="topbar">
           <div>
-            <h1>Family Board</h1>
-            <p className="subtitle">One shared board for the whole family — dates and reminders sorted by person.</p>
+            <h1>SnapNudge</h1>
+            <p className="subtitle">Snap a notice, get a gentle nudge. One shared board for the whole family — dates and reminders sorted by person.</p>
           </div>
         </header>
         <section className="start-card">
@@ -871,7 +1046,7 @@ export default function App() {
     <main className="app">
       <header className="topbar">
         <div>
-          <h1>Family Board</h1>
+          <h1>SnapNudge</h1>
           <p className="subtitle">{needsOwner > 0 ? `${needsOwner} need${needsOwner === 1 ? "s" : ""} an owner` : "Everything has an owner ✓"}</p>
         </div>
         <button className="ghost" onClick={() => { setScreen("family"); void refreshPushState(); }}>Family</button>
@@ -899,6 +1074,14 @@ export default function App() {
               </button>
               <button onClick={() => setScreen("add")}>Paste / manual add</button>
             </div>
+            <div className="row" style={{ marginTop: 10 }}>
+              {voiceButton}
+              <button onClick={() => setScreen("shopping")}>
+                🛒 Shopping{shoppingOpen > 0 ? ` (${shoppingOpen})` : ""}
+              </button>
+            </div>
+            <p className="note">🎤 Try: "add milk", "remind tomorrow 9", "what's due today", "shopping list".</p>
+            {voiceNote && <p className="note" role="status">{voiceNote}</p>}
             <input ref={fileRef} type="file" accept="image/*" hidden onChange={e => void onPhoto(e.target.files?.[0])} />
             <p className="note">Your photo is sent to our AI service only to read the date and reminder.</p>
             <button className="link" onClick={() => setScreen("automatic")}>Prefer automatic? Connect Gmail &amp; Google Calendar</button>
@@ -907,7 +1090,7 @@ export default function App() {
           <nav className="chips" aria-label="Filter by person">
             {(["All", ...PEOPLE] as const).map(p => (
               <button key={p} className={filter === p ? "chip active" : "chip"} onClick={() => setFilter(p)}>
-                {p}{p !== "All" ? ` (${items.filter(i => !i.done && (i.person === p || i.assignedTo === p)).length})` : ""}
+                {p}{p !== "All" ? ` (${items.filter(i => i.category !== "shopping" && !i.done && (i.person === p || i.assignedTo === p)).length})` : ""}
               </button>
             ))}
           </nav>
@@ -949,6 +1132,14 @@ export default function App() {
             <input ref={fileRef} type="file" accept="image/*" hidden onChange={e => void onPhoto(e.target.files?.[0])} />
             <p className="note">Your photo is sent to our AI service only to read the date and reminder.</p>
           </div>
+          <div className="upload-card">
+            <div className="upload-title">🎤 Voice command</div>
+            <p>Say "add milk", "add eggs to shopping", "remind tomorrow 9", or "what's due today".</p>
+            {voiceButton}
+            {voiceNote && <p className="note" role="status">{voiceNote}</p>}
+            <p className="note">Voice uses your browser's speech recognition; the transcript is read by our AI like pasted text. On iPhone Safari this may not work — photo/paste always does.</p>
+          </div>
+          <button className="wide" onClick={() => setScreen("shopping")}>🛒 Open shopping list{shoppingOpen > 0 ? ` (${shoppingOpen} to buy)` : ""}</button>
           <label className="block">Or paste the notice text
             <textarea rows={5} value={pasteText} onChange={e => setPasteText(e.target.value)} placeholder="Paste a school notice, bill, coupon…" />
           </label>
@@ -1007,13 +1198,108 @@ export default function App() {
               </button>
             ))}
           </div>
-          <p className="note">Reminders: day before + morning of (defaults).</p>
+          <p className="note">{selected.category === "shopping" && !selected.date
+              ? "Shopping item — no date, so no reminders. It stays on the shopping list until checked off."
+              : "Reminders: day before + morning of (defaults)."}</p>
           <button className="primary wide" onClick={() => void toggleDone(selected)}>
             {selected.done ? "Mark not done" : "Mark done ✓"}
           </button>
           <button className="danger wide" onClick={() => void removeItem(selected)}>
             Delete
           </button>
+        </section>
+      )}
+
+
+      {screen === "shopping" && (
+        <section>
+          <button className="link" onClick={() => setScreen("board")}>← Board</button>
+          <h2>🛒 Shopping</h2>
+          <p className="note">Shared list for the whole household — when something finishes at home, add it here so whoever shops next sees it. No date needed; it stays until checked off.</p>
+
+          <div className="upload-card">
+            <div className="upload-title">Finished at home? Quick add</div>
+            <p>Tap a usual — bought items join these chips, so it learns your household.</p>
+            <div className="chips">
+              {frequentChips.map(name => (
+                <button key={name} className="chip" onClick={() => void quickAddShopping(name)}>
+                  + {name}
+                </button>
+              ))}
+            </div>
+            <div className="row">
+              <input value={shopName} onChange={e => setShopName(e.target.value)}
+                placeholder="Item, e.g. Milk" aria-label="Shopping item"
+                onKeyDown={e => { if (e.key === "Enter") void addShoppingItem(); }} />
+              <input value={shopQty} onChange={e => setShopQty(e.target.value)}
+                placeholder="Qty" aria-label="Quantity" style={{ maxWidth: 90 }} />
+            </div>
+            <div className="row" style={{ marginTop: 10 }}>
+              <label>Who buys
+                <select value={shopBuyer} onChange={e => setShopBuyer(e.target.value as Person | "")}>
+                  <option value="">Needs buyer</option>
+                  {PEOPLE.map(person => <option key={person}>{person}</option>)}
+                </select>
+              </label>
+              <button className="primary" onClick={() => void addShoppingItem()}>Add to list</button>
+            </div>
+            <div className="row" style={{ marginTop: 10 }}>
+              <button disabled={extracting} onClick={() => shopFileRef.current?.click()}>
+                {extracting ? "Reading…" : "📸 Snap empty item / receipt"}
+              </button>
+              {voiceButton}
+            </div>
+            <input ref={shopFileRef} type="file" accept="image/*" hidden
+              onChange={e => void onPhoto(e.target.files?.[0], "shopping")} />
+            <p className="note">Photo of an empty packet/bottle or a receipt — AI reads the item. Or say "add milk". Your photo is sent to our AI service only to read the item.</p>
+            {voiceNote && <p className="note" role="status">{voiceNote}</p>}
+          </div>
+
+          <div className="connect-card">
+            <div><strong>🔔 Remind me to check</strong>
+              <p>Weekly nudge every Saturday 10am to check what's finished at home (reminder Friday + Saturday morning, email + push). Tap again after it's done to set the next week.</p>
+            </div>
+            <button className="primary" onClick={() => void addWeeklyCheck()}>
+              Remind me to check — Saturdays 10am
+            </button>
+          </div>
+
+          <h3>To buy ({shoppingOpen})</h3>
+          {shoppingItems.filter(i => !i.done).map(item => (
+            <article key={item.id} className="card proposal-card">
+              <div className="card-main">
+                <strong>{item.title}</strong>
+                <span className="meta">
+                  {item.date ? `🗓 ${prettyDate(item.date)}${item.time ? ` · ${item.time}` : ""} · ` : ""}
+                  {item.assignedTo ? `Buyer: ${item.assignedTo}` : "Needs buyer"}
+                  {item.location ? ` · 📍 ${item.location}` : ""}
+                  {item.amount ? ` · ${item.amount}` : ""}
+                </span>
+                {item.actionNeeded && item.actionNeeded !== "Buy" && <span className="meta">{item.actionNeeded}</span>}
+              </div>
+              <div className="proposal-actions">
+                <button className="primary" onClick={() => void toggleDone(item, true)}>✓ Bought</button>
+                <select aria-label={`Buyer for ${item.title}`} value={item.assignedTo ?? ""}
+                  onChange={e => { if (e.target.value) void assignOwner(item, e.target.value as Person); }}>
+                  <option value="">Buyer…</option>
+                  {PEOPLE.map(person => <option key={person}>{person}</option>)}
+                </select>
+                <button onClick={() => void removeItem(item, true)}>Delete</button>
+              </div>
+            </article>
+          ))}
+          {shoppingOpen === 0 && <p className="empty">Nothing to buy ✓ Add what finished above.</p>}
+
+          {shoppingItems.some(i => i.done) && <h3>Bought ✓</h3>}
+          {shoppingItems.filter(i => i.done).map(item => (
+            <article key={item.id} className="card done">
+              <div className="card-main">
+                <strong>{item.title}</strong>
+                <span className="meta">{item.assignedTo ? `Bought by ${item.assignedTo}` : "Bought"}</span>
+              </div>
+              <button onClick={() => void toggleDone(item, true)}>Undo</button>
+            </article>
+          ))}
         </section>
       )}
 
