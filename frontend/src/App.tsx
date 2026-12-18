@@ -1019,7 +1019,7 @@ export default function App() {
               </div>
             </article>
           ))}
-          <p className="note">Privacy: read-only access, only for what you tick ({syncGmail ? "gmail.readonly" : ""}{syncGmail && syncCalendar ? " + " : ""}{syncCalendar ? "calendar.readonly" : ""}{googleSources.length === 0 ? "nothing ticked yet" : ""}). {syncGmail ? "We read recent deadline-ish mail " : ""}{syncGmail && syncCalendar ? "and " : ""}{syncCalendar ? "the next 14 days of events " : ""}only to find deadlines. Confident items (title + date) auto-save to the board with Undo and duplicates are skipped; mail/events themselves are not stored. To add a source later, tick it and reconnect.</p>
+          <p className="note">Privacy: read-only access, only for what you tick ({syncGmail ? "gmail.readonly" : ""}{syncGmail && syncCalendar ? " + " : ""}{syncCalendar ? "calendar.readonly" : ""}{googleSources.length === 0 ? "nothing ticked yet" : ""}). {syncGmail ? "We read recent deadline-ish mail " : ""}{syncGmail && syncCalendar ? "and " : ""}{syncCalendar ? "the next 30 days of events " : ""}only to find deadlines. Confident items (title + date) auto-save to the board with Undo and duplicates are skipped; mail/events themselves are not stored. To add a source later, tick it and reconnect.</p>
           <details><summary>How it works</summary>
             <p>Tick Gmail, Calendar, or both, connect once with Google, and tap Sync now. Deadlines with a title and date auto-save with Undo (duplicates skipped), just like a confident screenshot read; anything missing a title or date waits for Add or Dismiss.</p>
           </details>
