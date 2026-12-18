@@ -13,4 +13,8 @@ public class Family {
   @JsonIgnore
   @Column(length=2048)
   public String googleRefreshToken;
+  // Which Google sources were granted at connect time, comma-separated:
+  // "gmail", "calendar", or "gmail,calendar". Server-side only.
+  @JsonIgnore
+  public String googleSources;
 }
