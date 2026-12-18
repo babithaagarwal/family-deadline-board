@@ -699,6 +699,8 @@ export default function App() {
   const [checkDays, setCheckDays] = useState<number[]>([6]); // Saturday default, multi-select
   const [checkTime, setCheckTime] = useState("10:00");
   const [checkOpen, setCheckOpen] = useState(false);
+  const [boughtOpen, setBoughtOpen] = useState(false);
+  const [clearingBought, setClearingBought] = useState(false);
   const [expandedShopId, setExpandedShopId] = useState<string>("");
   const [listening, setListening] = useState(false);
   const [voiceStopping, setVoiceStopping] = useState(false);
@@ -1082,6 +1084,7 @@ export default function App() {
   const needsOwner = items.filter(i => i.category !== "shopping" && !i.done && parseAssignees(i.assignedTo).length === 0 && i.person !== "Everyone").length;
   const shoppingItems = items.filter(i => i.category === "shopping");
   const shoppingOpen = shoppingItems.filter(i => !i.done).length;
+  const shoppingBought = shoppingItems.filter(i => i.done);
 
   // Confident AI reads (invites especially) save straight to the board
   // with an Undo toast; anything shaky still goes to confirm first.
@@ -1229,6 +1232,22 @@ export default function App() {
     if (!isUuid(item.id)) return;
     try { await apiDeleteItem(item.id); setOnline(true); }
     catch { setOnline(false); }
+  }
+
+  async function clearBought() {
+    const bought = shoppingBought;
+    if (bought.length === 0 || clearingBought) return;
+    if (!window.confirm(`Delete all ${bought.length} bought item${bought.length === 1 ? "" : "s"}?`)) return;
+    const ids = new Set(bought.map(i => i.id));
+    setClearingBought(true);
+    setItems(prev => prev.filter(i => !ids.has(i.id)));
+    setBoughtOpen(false);
+    setToast(`Cleared ${bought.length} bought ✓`);
+    const results = await Promise.allSettled(
+      bought.filter(i => isUuid(i.id)).map(i => apiDeleteItem(i.id)),
+    );
+    setOnline(results.every(r => r.status === "fulfilled"));
+    setClearingBought(false);
   }
 
   // Sync auto-saves like photo extraction: proposals with a title and a
@@ -1912,11 +1931,65 @@ export default function App() {
 
       {screen === "shopping" && (
         <section>
-          <button className="link" onClick={() => setScreen("board")}>← Board</button>
-          <h2>🛒 Shopping</h2>
+          <h2 className="shop-heading">🛒 Shopping</h2>
+          <h3>To buy ({shoppingOpen})</h3>
+          <div className="shop-list">
+          {shoppingItems.filter(i => !i.done).map(item => {
+            const expanded = expandedShopId === item.id;
+            const isCheck = item.title === "Check what's finished at home";
+            return (
+            <article key={item.id} className="shop-row">
+              <div className="shop-line">
+                <button className="shop-check" aria-label={`Mark ${item.title} bought`}
+                  onClick={() => void toggleDone(item, true)}>☐</button>
+                <button className="shop-main" aria-expanded={expanded}
+                  onClick={() => setExpandedShopId(expanded ? "" : item.id)}>
+                  <span className="shop-name">{item.title}</span>
+                  <span className="shop-sub">
+                    {item.date ? `🗓 ${prettyDate(item.date)}${item.time ? ` ${item.time}` : ""} · ` : ""}
+                    {assigneeLabel(item.assignedTo)}
+                    {item.amount ? ` · ${item.amount}` : ""}
+                    {item.location ? ` · 📍 ${item.location}` : ""}
+                  </span>
+                </button>
+                {!isCheck && (
+                  <button className="shop-icon" aria-label={`Find best price for ${item.title}`}
+                    aria-expanded={expanded}
+                    onClick={() => setExpandedShopId(expanded ? "" : item.id)}>🔎</button>
+                )}
+                <button className="shop-icon danger-icon" aria-label={`Delete ${item.title}`}
+                  onClick={() => void removeItem(item, true)}>🗑</button>
+              </div>
+              {expanded && (
+                <div className="shop-expand">
+                  <span className="field-label">Who buys</span>
+                  <AssigneeChips people={PEOPLE} value={item.assignedTo} photos={memberPhotos}
+                    ariaLabel={`Buyer for ${item.title}`}
+                    onChange={next => void assignOwner(item, next)} />
+                  {item.actionNeeded && item.actionNeeded !== "Buy" && <p className="tiny-note">{item.actionNeeded}</p>}
+                  {!isCheck && (
+                    <div className="price-sheet">
+                      <p className="note">Best price for “{priceSearchTerm(item.title)}”:</p>
+                      <div className="price-links">
+                        {priceCheckLinks(item.title).map(link => (
+                          <a key={link.label} href={link.href} target="_blank" rel="noopener noreferrer">
+                            {link.label} ↗
+                          </a>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+            </article>
+            );
+          })}
+          </div>
+          {shoppingOpen === 0 && <p className="empty">Nothing to buy ✓ Add what finished below.</p>}
+
           <div className="upload-card shop-card">
             <div className="upload-title">Finished at home? Tap to add</div>
-            <div className="chips compact">
+            <div className="chips compact shop-chips">
               {frequentChips.map(name => (
                 <button key={name} className="chip" onClick={() => void quickAddShopping(name)}>
                   + {name}
@@ -1977,64 +2050,21 @@ export default function App() {
             </>)}
           </div>
 
-          <h3>To buy ({shoppingOpen})</h3>
+          {shoppingBought.length > 0 && (
+            <div className="bought-head">
+              <button className="bought-toggle" aria-expanded={boughtOpen}
+                onClick={() => setBoughtOpen(o => !o)}>
+                Bought ({shoppingBought.length}) {boughtOpen ? "▾" : "▸"}
+              </button>
+              <button className="clear-bought" disabled={clearingBought}
+                onClick={() => void clearBought()}>
+                {clearingBought ? "Clearing…" : "Clear bought"}
+              </button>
+            </div>
+          )}
+          {boughtOpen && (
           <div className="shop-list">
-          {shoppingItems.filter(i => !i.done).map(item => {
-            const expanded = expandedShopId === item.id;
-            const isCheck = item.title === "Check what's finished at home";
-            return (
-            <article key={item.id} className="shop-row">
-              <div className="shop-line">
-                <button className="shop-check" aria-label={`Mark ${item.title} bought`}
-                  onClick={() => void toggleDone(item, true)}>☐</button>
-                <button className="shop-main" aria-expanded={expanded}
-                  onClick={() => setExpandedShopId(expanded ? "" : item.id)}>
-                  <span className="shop-name">{item.title}</span>
-                  <span className="shop-sub">
-                    {item.date ? `🗓 ${prettyDate(item.date)}${item.time ? ` ${item.time}` : ""} · ` : ""}
-                    {assigneeLabel(item.assignedTo)}
-                    {item.amount ? ` · ${item.amount}` : ""}
-                    {item.location ? ` · 📍 ${item.location}` : ""}
-                  </span>
-                </button>
-                {!isCheck && (
-                  <button className="shop-icon" aria-label={`Find best price for ${item.title}`}
-                    aria-expanded={expanded}
-                    onClick={() => setExpandedShopId(expanded ? "" : item.id)}>🔎</button>
-                )}
-                <button className="shop-icon danger-icon" aria-label={`Delete ${item.title}`}
-                  onClick={() => void removeItem(item, true)}>🗑</button>
-              </div>
-              {expanded && (
-                <div className="shop-expand">
-                  <span className="field-label">Who buys</span>
-                  <AssigneeChips people={PEOPLE} value={item.assignedTo} photos={memberPhotos}
-                    ariaLabel={`Buyer for ${item.title}`}
-                    onChange={next => void assignOwner(item, next)} />
-                  {item.actionNeeded && item.actionNeeded !== "Buy" && <p className="tiny-note">{item.actionNeeded}</p>}
-                  {!isCheck && (
-                    <div className="price-sheet">
-                      <p className="note">Best price for “{priceSearchTerm(item.title)}”:</p>
-                      <div className="price-links">
-                        {priceCheckLinks(item.title).map(link => (
-                          <a key={link.label} href={link.href} target="_blank" rel="noopener noreferrer">
-                            {link.label} ↗
-                          </a>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-                </div>
-              )}
-            </article>
-            );
-          })}
-          </div>
-          {shoppingOpen === 0 && <p className="empty">Nothing to buy ✓ Add what finished above.</p>}
-
-          {shoppingItems.some(i => i.done) && <h3>Bought ✓</h3>}
-          <div className="shop-list">
-          {shoppingItems.filter(i => i.done).map(item => (
+          {shoppingBought.map(item => (
             <article key={item.id} className="shop-row bought">
               <div className="shop-line">
                 <button className="shop-check checked" aria-label={`Undo bought ${item.title}`}
@@ -2049,6 +2079,7 @@ export default function App() {
             </article>
           ))}
           </div>
+          )}
         </section>
       )}
 

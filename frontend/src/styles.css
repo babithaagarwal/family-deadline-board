@@ -318,6 +318,14 @@ button.shop-icon { flex: none; width: 40px; height: 44px; min-height: 44px; padd
 button.shop-icon.danger-icon { opacity: .55; font-size: 15px; }
 .shop-row.bought { opacity: .6; }
 .shop-row.bought .shop-name { text-decoration: line-through; }
+.bought-head { display: flex; align-items: center; justify-content: space-between;
+  gap: 8px; margin: 14px 0 8px; }
+button.bought-toggle { border: 0; background: transparent; padding: 6px 2px;
+  min-height: 38px; font-size: 16px; font-weight: 700; color: #1f2933; text-align: left; }
+button.clear-bought { flex: none; min-height: 34px; padding: 5px 10px; font-size: 13px;
+  font-weight: 600; color: #b42318; background: transparent;
+  border: 1px solid #f0c9c4; border-radius: 999px; }
+button.clear-bought:disabled { opacity: .55; }
 .shop-expand { padding: 4px 8px 10px 48px; display: flex; flex-direction: column; gap: 6px; }
 .shop-expand .price-sheet { margin-top: 4px; }
 @media (max-width: 380px) { .shop-expand { padding-left: 12px; } }
@@ -344,3 +352,14 @@ button.shop-remind-toggle { width: 100%; min-height: 38px; padding: 7px 2px; bor
   text-align: center; white-space: nowrap; }
 .shop-remind button.primary { width: 100%; min-height: 38px; padding: 7px 10px;
   font-size: 14px; margin-bottom: 6px; }
+
+/* Tidy shopping top: small heading, chips in one scroll row */
+.shop-heading { font-size: 15px; margin: 2px 0 4px; }
+.shop-card { margin-top: 4px; }
+.shop-card .chips.shop-chips { flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden;
+  scrollbar-width: none; -webkit-overflow-scrolling: touch; margin: 0 -2px 8px; padding: 0 2px; }
+.shop-card .chips.shop-chips::-webkit-scrollbar { display: none; }
+.shop-card .chips.shop-chips .chip { flex: none; white-space: nowrap; min-height: 30px;
+  padding: 3px 9px; font-size: 13px; }
+.shop-card button { min-height: 36px; font-size: 13px; }
+.shop-card input { min-height: 36px; }
