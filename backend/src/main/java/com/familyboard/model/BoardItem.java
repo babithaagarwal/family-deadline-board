@@ -16,6 +16,9 @@ public class BoardItem {
   public String actionNeeded;
   public String assignedTo; // comma-separated member names, or "Everyone"
   public boolean done;
+  // When the item was checked off (null while open / undone). Bought
+  // shopping items are auto-deleted once this is over 24 hours old.
+  public Instant doneAt;
   // Wrapper Boolean, not primitive: rows that predate these columns hold
   // NULL, and Hibernate cannot read NULL into a primitive boolean (500s).
   @Column(columnDefinition = "boolean default false")
