@@ -4,7 +4,8 @@ import {
   addItem as apiAddItem, assignItem as apiAssignItem, createFamily,
   deleteItem as apiDeleteItem, extractPhoto, extractText, joinFamily,
   listItems, recoverCode, setRecoveryEmail, toggleDoneItem,
-  type ApiBoardItem, type ExtractionDraft,
+  googleConnectUrl, syncGoogle,
+  type ApiBoardItem, type ExtractionDraft, type GoogleProposal,
 } from "./api/client";
 
 type Person = "Babitha" | "Suresh" | "Aarushi" | "Ishita" | "Everyone";
@@ -255,10 +256,30 @@ export default function App() {
   const [pasteText, setPasteText] = useState("");
   const [toast, setToast] = useState("");
   const [undoItemId, setUndoItemId] = useState<string>("");
-  const [sync, setSync] = useState<{ gmail: boolean; calendar: boolean }>(() => {
-    try { return JSON.parse(localStorage.getItem(SYNC_KEY) ?? "{}"); } catch { return { gmail: false, calendar: false }; }
+  const [googleConnected, setGoogleConnected] = useState<boolean>(() => {
+    try { return Boolean(JSON.parse(localStorage.getItem(SYNC_KEY) ?? "{}").google); } catch { return false; }
   });
+  const [proposals, setProposals] = useState<GoogleProposal[]>([]);
+  const [googleSyncing, setGoogleSyncing] = useState(false);
+  const [googleSyncError, setGoogleSyncError] = useState("");
+  const [googleSyncedOnce, setGoogleSyncedOnce] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
+
+  // Returning from Google consent: /?google=connected|error
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const google = params.get("google");
+    if (!google) return;
+    window.history.replaceState({}, "", window.location.pathname);
+    if (google === "connected") {
+      setGoogleConnected(true);
+      setScreen("automatic");
+      setToast("Google connected ✓ — tap Sync now for proposals");
+    } else {
+      setScreen("automatic");
+      setGoogleSyncError("Google connect didn't finish. Try Connect again.");
+    }
+  }, []);
 
   // Cache items per family for the offline fallback.
   useEffect(() => {
@@ -382,7 +403,7 @@ export default function App() {
     setFamilyId(""); setInviteCode(""); setFamilyName("");
     setItems([]); setOnline(null); setScreen("board");
   }
-  useEffect(() => { localStorage.setItem(SYNC_KEY, JSON.stringify(sync)); }, [sync]);
+  useEffect(() => { localStorage.setItem(SYNC_KEY, JSON.stringify({ google: googleConnected })); }, [googleConnected]);
   useEffect(() => {
     if (!toast) return;
     const t = setTimeout(() => { setToast(""); setUndoItemId(""); }, undoItemId ? 8000 : 3500);
@@ -535,6 +556,38 @@ export default function App() {
     if (!isUuid(item.id)) return;
     try { await apiDeleteItem(item.id); setOnline(true); }
     catch { setOnline(false); }
+  }
+
+  async function handleGoogleSync() {
+    if (!familyId || googleSyncing) return;
+    setGoogleSyncing(true); setGoogleSyncError("");
+    try {
+      const found = await syncGoogle(familyId, [...PEOPLE]);
+      setProposals(found);
+      setGoogleSyncedOnce(true);
+      setGoogleConnected(true);
+    } catch {
+      setGoogleSyncError("Sync didn't work — Google may not be set up yet, or the board is waking up. Try again in a minute.");
+    } finally { setGoogleSyncing(false); }
+  }
+
+  async function addProposal(proposal: GoogleProposal, index: number) {
+    const d = draftFromExtraction(proposal);
+    try {
+      const created = await apiAddItem(familyId, {
+        title: d.title, person: d.person, category: d.category, date: d.date,
+        time: timeForApi(d.time), location: d.location || undefined,
+        amount: d.amount || undefined, actionNeeded: d.actionNeeded || undefined,
+        done: false, sourceText: d.sourceText || undefined,
+      });
+      setItems(prev => [...prev, toBoardItem(created)]);
+      setOnline(true);
+      setProposals(prev => prev.filter((_, i) => i !== index));
+      setToast(`Added ✓ ${d.title} — reminder set day before + morning of`);
+    } catch {
+      setOnline(false);
+      setGoogleSyncError("Couldn't add that one — board may be waking up. Try Add again.");
+    }
   }
 
   const draftForm = (
@@ -784,24 +837,51 @@ export default function App() {
         <section>
           <button className="link" onClick={() => setScreen("board")}>← Board</button>
           <h2>Automatic sync</h2>
-          <p className="note">Options save now; live reading is <strong>not live yet</strong>.</p>
+          <p className="note">One Google connect covers <strong>both Gmail and Google Calendar</strong> — read-only. Sync proposes deadlines; <strong>nothing is ever auto-saved</strong>. You tap Add or Dismiss on each one.</p>
           <div className="connect-card">
-            <div><strong>✉️ Gmail</strong><p>Find school notices, bills and coupons; propose deadlines for your confirmation.</p></div>
-            <button className={sync.gmail ? "" : "primary"} onClick={() => setSync({ ...sync, gmail: !sync.gmail })}>
-              {sync.gmail ? "Disconnect Gmail" : "Connect Gmail"}
-            </button>
-            {sync.gmail && <span className="badge needs">Option on · not live yet</span>}
+            <div><strong>✉️ Gmail + 📅 Google Calendar</strong><p>Recent school notices, bills, coupons and RSVPs from Gmail, plus upcoming calendar events, become proposals below.</p></div>
+            {googleConnected ? (
+              <button className="primary" disabled={googleSyncing} onClick={() => void handleGoogleSync()}>
+                {googleSyncing ? "Reading Gmail & Calendar…" : "Sync now"}
+              </button>
+            ) : (
+              <button className="primary" onClick={() => { window.location.href = googleConnectUrl(familyId); }}>
+                Connect Gmail &amp; Calendar
+              </button>
+            )}
+            {googleConnected && <span className="badge assigned">✓ Google connected (read-only)</span>}
           </div>
-          <div className="connect-card">
-            <div><strong>📅 Google Calendar</strong><p>Show board items on your calendar and import events.</p></div>
-            <button className={sync.calendar ? "" : "primary"} onClick={() => setSync({ ...sync, calendar: !sync.calendar })}>
-              {sync.calendar ? "Disconnect Calendar" : "Connect Google Calendar"}
+          {googleConnected && (
+            <button className="link" onClick={() => { window.location.href = googleConnectUrl(familyId); }}>
+              Reconnect / switch Google account
             </button>
-            {sync.calendar && <span className="badge needs">Option on · not live yet</span>}
-          </div>
-          <p className="note">Privacy: nothing is read until live sync ships and you approve access. Deadlines are never auto-saved.</p>
-          <details><summary>How it will work</summary>
-            <p>Gmail/Calendar items become draft deadlines on a confirm screen, exactly like a screenshot. You tap Save or discard.</p>
+          )}
+          {googleSyncError && <p className="error" role="alert">{googleSyncError}</p>}
+          {googleSyncedOnce && proposals.length === 0 && !googleSyncing && (
+            <p className="empty">No new proposals — you're all caught up ✓</p>
+          )}
+          {proposals.map((proposal, index) => (
+            <article key={`${proposal.source}-${index}`} className="card">
+              <div className="card-main">
+                <strong>{proposal.title || "Untitled deadline"}</strong>
+                <span className="meta">
+                  {proposal.source === "gmail" ? "✉️ Gmail" : "📅 Calendar"} · {proposal.person || "Everyone"} · {proposal.category}
+                  {proposal.date ? ` · ${prettyDate(proposal.date)}` : ""}{proposal.time ? ` · ${proposal.time}` : ""}
+                  {proposal.amount ? ` · ${proposal.amount}` : ""}
+                </span>
+                {proposal.actionNeeded && <span className="meta">{proposal.actionNeeded}</span>}
+                {proposal.location && <span className="meta">📍 {proposal.location}</span>}
+                {proposal.sourceText && <span className="meta">“{proposal.sourceText}”</span>}
+              </div>
+              <div className="row">
+                <button className="primary" onClick={() => void addProposal(proposal, index)}>Add</button>
+                <button onClick={() => setProposals(prev => prev.filter((_, i) => i !== index))}>Dismiss</button>
+              </div>
+            </article>
+          ))}
+          <p className="note">Privacy: read-only access (gmail.readonly + calendar.readonly). We read recent deadline-ish mail and the next 14 days of events only to propose deadlines. Proposals are never auto-saved, and mail/events are not stored.</p>
+          <details><summary>How it works</summary>
+            <p>Connect once with Google, tap Sync now, then Add or Dismiss each proposal — exactly like confirming a screenshot, one tap per item.</p>
           </details>
         </section>
       )}
