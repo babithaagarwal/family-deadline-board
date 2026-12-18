@@ -120,3 +120,39 @@ export function toggleDoneItem(id: string): Promise<ApiBoardItem> {
 export function deleteItem(id: string): Promise<void> {
   return request<void>(`/items/${id}`, { method: "DELETE" });
 }
+
+// --- AI extraction (Gemini, server-side) ---
+// Returns a draft for the confirm screen; never saves anything.
+// Throws on 503 (AI not configured / failed) so callers can fall back
+// to manual entry.
+export interface ExtractionDraft {
+  title: string;
+  person: string; // one of the people sent, or "" if unclear
+  category: string;
+  date: string; // yyyy-mm-dd
+  time: string; // HH:mm 24h, or ""
+  location: string;
+  amount: string;
+  actionNeeded: string;
+  sourceText: string;
+  confidence: number; // 0-1
+  needsConfirm?: boolean;
+}
+
+export function extractPhoto(
+  imageBase64: string, mimeType: string, today: string, people: string[],
+): Promise<ExtractionDraft> {
+  return request<ExtractionDraft>("/extract/photo", {
+    method: "POST",
+    body: JSON.stringify({ imageBase64, mimeType, today, people }),
+  });
+}
+
+export function extractText(
+  text: string, today: string, people: string[],
+): Promise<ExtractionDraft> {
+  return request<ExtractionDraft>("/extract/text", {
+    method: "POST",
+    body: JSON.stringify({ text, today, people }),
+  });
+}
