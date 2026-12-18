@@ -234,7 +234,7 @@ export default function App() {
   }
 
   async function handleJoinFamily() {
-    if (!startCode.trim()) { setStartError("Enter the invite code from your family member."); return; }
+    if (!startCode.trim()) { setStartError("Enter your family code."); return; }
     setStartBusy(true); setStartError("");
     try {
       const fam = await joinFamily(startCode);
@@ -394,13 +394,14 @@ export default function App() {
           </button>
         </section>
         <section className="start-card">
-          <h2>Join with an invite code</h2>
+          <h2>Already have a family board?</h2>
+          <p className="note">Log in with your family code — same code you use to invite family members.</p>
           <label>Invite code
             <input value={startCode} onChange={e => setStartCode(e.target.value.toUpperCase())}
               placeholder="e.g. AB12CD34" disabled={startBusy} autoCapitalize="characters" />
           </label>
           <button className="primary wide" disabled={startBusy} onClick={() => void handleJoinFamily()}>
-            {startBusy ? "Waking up the board…" : "Join family board"}
+            {startBusy ? "Waking up the board…" : "Log in with code"}
           </button>
         </section>
         {startBusy && <p className="note">First connection can take up to a minute while the board wakes up.</p>}
