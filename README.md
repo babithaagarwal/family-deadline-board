@@ -60,7 +60,10 @@ whole family by default, school-first, and simple enough to open for
   item/receipt and AI reads the item (confident reads auto-save with
   Undo). "Remind me to check" creates a Saturday 10am
   "Check what's finished at home" item (no duplicates) so the existing
-  day-before + morning-of email/push reminders nudge the household
+  day-before + morning-of email/push reminders nudge the household.
+  Each to-buy item has "🔎 Find best price": one-tap search links
+  (Google Shopping, Walmart, Target, Amazon; quantity stripped from
+  the title) opening in a new tab to compare price, delivery and pickup
 - Voice commands (🎤 on Board/Add/Shopping, Web Speech API):
   "add milk", "add eggs to shopping", "remind tomorrow 9" go through
   the same AI text extraction (auto-save when confident, confirm
@@ -173,6 +176,18 @@ The frontend talks to the live API by default; override with
       confirm otherwise); "what's due today" / "shopping list" answered
       locally with speech. iOS Safari recognition is spotty — photo and
       paste remain the reliable paths there
+- [x] Price-check links on shopping items: "🔎 Find best price" opens
+      Google Shopping / Walmart / Target / Amazon search (new tab,
+      quantity stripped) to compare price, delivery and pickup
+- [ ] Budget tracking: amounts already captured from bills (Gmail sync /
+      screenshot extraction), receipts and voice ("spent 40 on
+      groceries") roll up into a monthly view — spent vs. a monthly
+      limit the household sets, by category, due vs. paid. No bank
+      login: cash spending only counts when added by voice/photo/manual
+- [ ] Full in-app price compare: shopping search API showing prices,
+      delivery/pickup options and the cheapest pick inside SnapNudge
+      (instead of outbound search links), with affiliate links as a
+      possible revenue path later
 
 ## Status
 
