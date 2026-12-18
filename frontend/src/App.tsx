@@ -6,6 +6,7 @@ import {
   listItems, recoverCode, setRecoveryEmail, toggleDoneItem,
   googleConnectUrl, syncGoogle,
   getPushPublicKey, subscribePush, unsubscribePush, sendFeedback,
+  listMemberPhotos, setMemberPhoto, deleteMemberPhoto,
   type ApiBoardItem, type ExtractionDraft, type GoogleProposal, type GoogleSource,
 } from "./api/client";
 
@@ -64,7 +65,13 @@ const PERSON_COLORS: Record<string, string> = {
 function personColor(name?: string) {
   return PERSON_COLORS[name ?? ""] ?? PERSON_COLORS.Everyone;
 }
-function PersonAvatar({ name, small }: { name: string; small?: boolean }) {
+function PersonAvatar({ name, small, photo }: {
+  name: string; small?: boolean; photo?: string;
+}) {
+  if (photo) {
+    return <img className={small ? "avatar small" : "avatar"} src={photo}
+      alt="" aria-hidden="true" />;
+  }
   return (
     <span className={small ? "avatar small" : "avatar"} aria-hidden="true"
       style={{ background: personColor(name) }}>{name[0] ?? "?"}</span>
@@ -538,6 +545,31 @@ async function readPhotoForExtraction(
   }
 }
 
+// Member avatar: center-crop square, downscale to 200x200 JPEG so the
+// stored data URL stays ~10-40KB.
+async function readMemberPhoto(file: File): Promise<string> {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = reject;
+      el.src = url;
+    });
+    const side = Math.min(img.naturalWidth, img.naturalHeight);
+    const canvas = document.createElement("canvas");
+    canvas.width = 200; canvas.height = 200;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) throw new Error("no canvas context");
+    ctx.drawImage(img,
+      (img.naturalWidth - side) / 2, (img.naturalHeight - side) / 2,
+      side, side, 0, 0, 200, 200);
+    return canvas.toDataURL("image/jpeg", 0.82);
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
 export default function App() {
   const [screen, setScreen] = useState<Screen>("board");
   const [familyId, setFamilyId] = useState<string>(() => localStorage.getItem(FAMILY_ID_KEY) ?? "");
@@ -598,6 +630,16 @@ export default function App() {
   const [pushEnabled, setPushEnabled] = useState(false);
   const [pushBusy, setPushBusy] = useState(false);
   const [pushMessage, setPushMessage] = useState("");
+  const [memberPhotos, setMemberPhotos] = useState<Record<string, string>>(() => {
+    try {
+      return familyId
+        ? JSON.parse(localStorage.getItem(`snapnudge-photos:${familyId}`) ?? "{}")
+        : {};
+    } catch { return {}; }
+  });
+  const [photoBusy, setPhotoBusy] = useState("");
+  const photoTargetRef = useRef<Person>("Babitha");
+  const photoFileRef = useRef<HTMLInputElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const shopFileRef = useRef<HTMLInputElement>(null);
   const [shopName, setShopName] = useState("");
@@ -645,6 +687,12 @@ export default function App() {
     if (refreshInFlight.current) return;
     refreshInFlight.current = true;
     if (!quiet) setSyncing(true);
+    void listMemberPhotos(fid).then(photos => {
+      setMemberPhotos(photos);
+      try {
+        localStorage.setItem(`snapnudge-photos:${fid}`, JSON.stringify(photos));
+      } catch { /* cache is best-effort */ }
+    }).catch(() => { /* keep cached photos */ });
     try {
       const apiItems = await listItems(fid);
       setItems(apiItems.map(toBoardItem));
@@ -687,6 +735,7 @@ export default function App() {
     localStorage.setItem(INVITE_CODE_KEY, code);
     localStorage.setItem(FAMILY_NAME_KEY, name);
     setInviteCode(code); setFamilyName(name); setOnline(null); setItems([]);
+    setMemberPhotos({});
     setFamilyId(id); setScreen("board");
   }
 
@@ -824,13 +873,55 @@ export default function App() {
     }
   }
 
+  async function onMemberPhoto(person: Person, file?: File) {
+    if (!file || !familyId) return;
+    setPhotoBusy(person);
+    const previous = memberPhotos;
+    try {
+      const photo = await readMemberPhoto(file);
+      const next = { ...memberPhotos, [person]: photo };
+      setMemberPhotos(next); // optimistic; rolled back on failure
+      await setMemberPhoto(familyId, person, photo);
+      try {
+        localStorage.setItem(`snapnudge-photos:${familyId}`, JSON.stringify(next));
+      } catch { /* cache is best-effort */ }
+      setToast(`Photo added for ${person} ✓`);
+    } catch {
+      setMemberPhotos(previous);
+      setToast("Couldn't add that photo — try another one");
+    } finally {
+      setPhotoBusy("");
+    }
+  }
+
+  async function removeMemberPhoto(person: Person) {
+    if (!familyId) return;
+    setPhotoBusy(person);
+    const previous = memberPhotos;
+    const next = { ...memberPhotos };
+    delete next[person];
+    setMemberPhotos(next);
+    try {
+      await deleteMemberPhoto(familyId, person);
+      try {
+        localStorage.setItem(`snapnudge-photos:${familyId}`, JSON.stringify(next));
+      } catch { /* cache is best-effort */ }
+      setToast(`Photo removed for ${person}`);
+    } catch {
+      setMemberPhotos(previous);
+      setToast("Couldn't remove the photo — try again");
+    } finally {
+      setPhotoBusy("");
+    }
+  }
+
   function switchFamily() {
     if (!window.confirm("Log out? You'll need your family code to log back in.")) return;
     localStorage.removeItem(FAMILY_ID_KEY);
     localStorage.removeItem(INVITE_CODE_KEY);
     localStorage.removeItem(FAMILY_NAME_KEY);
     setFamilyId(""); setInviteCode(""); setFamilyName("");
-    setItems([]); setOnline(null); setScreen("board");
+    setItems([]); setMemberPhotos({}); setOnline(null); setScreen("board");
   }
   useEffect(() => {
     localStorage.setItem(SYNC_KEY, JSON.stringify({
@@ -1464,7 +1555,7 @@ export default function App() {
           </p>
         </div>
         <div className="header-avatars" aria-hidden="true">
-          {PEOPLE.slice(0, 4).map(p => <PersonAvatar key={p} name={p} small />)}
+          {PEOPLE.slice(0, 4).map(p => <PersonAvatar key={p} name={p} small photo={memberPhotos[p]} />)}
         </div>
       </header>
       {online === false && (
@@ -1504,7 +1595,7 @@ export default function App() {
               return (
                 <button key={p} className={active ? "chip person-chip active" : "chip person-chip"}
                   onClick={() => setFilter(p)}>
-                  {p !== "All" && <PersonAvatar name={p} small />}
+                  {p !== "All" && <PersonAvatar name={p} small photo={memberPhotos[p]} />}
                   {p}{p !== "All" ? ` (${items.filter(i => i.category !== "shopping" && !i.done && (i.person === p || i.assignedTo === p)).length})` : ""}
                 </button>
               );
@@ -1526,7 +1617,11 @@ export default function App() {
                       {item.actionNeeded && <span className="meta">{item.actionNeeded}</span>}
                     </div>
                     {item.assignedTo || item.person === "Everyone"
-                      ? <span className="badge assigned">✓ {item.assignedTo || "Everyone"}</span>
+                      ? <span className="badge assigned">
+                          <PersonAvatar name={item.assignedTo || "Everyone"} small
+                            photo={memberPhotos[item.assignedTo || "Everyone"]} />
+                          ✓ {item.assignedTo || "Everyone"}
+                        </span>
                       : <span className="badge needs">Needs owner</span>}
                   </article>
                 ))}
@@ -1613,7 +1708,7 @@ export default function App() {
               return (
                 <button key={p} className={active ? "chip person-chip active" : "chip person-chip"}
                   onClick={() => void assignOwner(selected, p)}>
-                  <PersonAvatar name={p} small />{p}
+                  <PersonAvatar name={p} small photo={memberPhotos[p]} />{p}
                 </button>
               );
             })}
@@ -1851,12 +1946,36 @@ export default function App() {
             <HowItWorks />
           </details>
           <h3>Board members</h3>
+          <p className="note">Tap a photo or initial to add or change their photo.</p>
+          <input ref={photoFileRef} type="file" accept="image/*" hidden
+            onChange={e => {
+              void onMemberPhoto(photoTargetRef.current, e.target.files?.[0]);
+              e.target.value = "";
+            }} />
           {PEOPLE.map(p => (
             <article key={p} className="card static">
               <div className="card-main"><strong>{p}</strong>
                 <span className="meta">{items.filter(i => !i.done && i.person === p).length} for them · {items.filter(i => !i.done && i.assignedTo === p).length} assigned</span>
               </div>
-              <PersonAvatar name={p} small />
+              {p === "Everyone" ? (
+                <PersonAvatar name={p} photo={memberPhotos[p]} />
+              ) : (
+                <span className="member-photo-actions">
+                  <button className="avatar-btn" disabled={photoBusy === p}
+                    aria-label={memberPhotos[p] ? `Change photo for ${p}` : `Add photo for ${p}`}
+                    onClick={() => {
+                      photoTargetRef.current = p;
+                      photoFileRef.current?.click();
+                    }}>
+                    <PersonAvatar name={p} photo={memberPhotos[p]} />
+                    <span className="avatar-edit" aria-hidden="true">📷</span>
+                  </button>
+                  {memberPhotos[p] && (
+                    <button className="link avatar-remove" disabled={photoBusy === p}
+                      onClick={() => void removeMemberPhoto(p)}>Remove</button>
+                  )}
+                </span>
+              )}
             </article>
           ))}
           <h3>Share this board</h3>
