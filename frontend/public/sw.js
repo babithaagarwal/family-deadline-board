@@ -1,9 +1,9 @@
-/* Family Board service worker: web push notifications. */
+/* SnapNudge service worker: web push notifications. */
 self.addEventListener("install", () => self.skipWaiting());
 self.addEventListener("activate", (event) => event.waitUntil(self.clients.claim()));
 
 self.addEventListener("push", (event) => {
-  let title = "Family Board";
+  let title = "SnapNudge";
   let body = "You have something coming up.";
   let url = "/";
   try {
