@@ -16,6 +16,8 @@ public class BoardItem {
   public String actionNeeded;
   public String assignedTo;
   public boolean done;
+  public boolean reminderDayBeforeSent;
+  public boolean reminderMorningSent;
   public String sourceText;
   public Double confidence;
 }
