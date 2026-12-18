@@ -66,3 +66,10 @@ img, input, select, textarea, button { max-width: 100%; }
   button { padding: 10px 10px; }
   .upload-title { font-size: 16px; }
 }
+
+/* Sync proposal / Added cards: content full width, buttons in a row
+   below it so Add/Dismiss/Undo never squish letter-by-letter. */
+.card.proposal-card { flex-direction: column; align-items: stretch; cursor: default; }
+.card.proposal-card .card-main { min-width: 0; }
+.proposal-actions { display: flex; gap: 10px; margin-top: 10px; }
+.proposal-actions button { flex: 1; min-width: 96px; white-space: nowrap; }

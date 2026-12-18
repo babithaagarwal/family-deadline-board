@@ -129,6 +129,23 @@ function prettyDate(date: string): string {
   return d.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
 }
 
+// A real calendar date in yyyy-mm-dd form (rejects e.g. 2026-02-30).
+function isValidIsoDate(date: string | undefined): boolean {
+  if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return false;
+  const [y, m, day] = date.split("-").map(Number);
+  const d = new Date(Date.UTC(y, m - 1, day));
+  return d.getUTCFullYear() === y && d.getUTCMonth() === m - 1 && d.getUTCDate() === day;
+}
+
+// Dedupe key for sync auto-save: same deadline = same normalized
+// title (case/punctuation/spacing-insensitive) on the same date.
+function dedupeKey(title: string, date: string): string {
+  const normalized = title.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+  return `${normalized}|${date}`;
+}
+
+interface SyncAddedItem { item: BoardItem; source: GoogleSource; }
+
 interface Draft {
   title: string; person: Person; category: Category; date: string; time: string;
   location: string; amount: string; actionNeeded: string; assignedTo: Person | "";
@@ -274,6 +291,8 @@ export default function App() {
   const googleSourcesLabel = syncGmail && syncCalendar
     ? "Gmail & Calendar" : syncGmail ? "Gmail" : syncCalendar ? "Calendar" : "";
   const [proposals, setProposals] = useState<GoogleProposal[]>([]);
+  const [syncAdded, setSyncAdded] = useState<SyncAddedItem[]>([]);
+  const [syncSkippedDuplicates, setSyncSkippedDuplicates] = useState(0);
   const [googleSyncing, setGoogleSyncing] = useState(false);
   const [googleSyncError, setGoogleSyncError] = useState("");
   const [googleSyncedOnce, setGoogleSyncedOnce] = useState(false);
@@ -288,7 +307,7 @@ export default function App() {
     if (google === "connected") {
       setGoogleConnected(true);
       setScreen("automatic");
-      setToast("Google connected ✓ — tap Sync now for proposals");
+      setToast("Google connected ✓ — tap Sync now");
     } else {
       setScreen("automatic");
       setGoogleSyncError("Google connect didn't finish. Try Connect again.");
@@ -576,17 +595,85 @@ export default function App() {
     catch { setOnline(false); }
   }
 
+  // Sync auto-saves like photo extraction: proposals with a title and a
+  // valid date go straight to the board (duplicates already on the board,
+  // or repeated within the same sync, are skipped) and land in an
+  // "Added ✓" list with Undo per item. Only proposals missing a title
+  // or date stay behind as Add/Dismiss confirm cards.
   async function handleGoogleSync() {
     if (!familyId || googleSyncing || googleSources.length === 0) return;
     setGoogleSyncing(true); setGoogleSyncError("");
     try {
       const found = await syncGoogle(familyId, [...PEOPLE], googleSources);
-      setProposals(found);
+      // Dedupe against the board as the server has it, not just this
+      // phone's possibly-stale copy; fall back to local items if the
+      // list call fails.
+      let existing = items;
+      try {
+        existing = (await listItems(familyId)).map(toBoardItem);
+        setItems(existing); setOnline(true);
+      } catch { /* keep local items for dedupe */ }
+      const seen = new Set(existing.map(i => dedupeKey(i.title, i.date)));
+      const added: SyncAddedItem[] = [];
+      const needsConfirm: GoogleProposal[] = [];
+      let skipped = 0;
+      let addFailed = false;
+      for (const proposal of found) {
+        const title = (proposal.title ?? "").trim();
+        if (!title || !isValidIsoDate(proposal.date)) {
+          needsConfirm.push(proposal);
+          continue;
+        }
+        const key = dedupeKey(title, proposal.date);
+        if (seen.has(key)) { skipped++; continue; }
+        const d = draftFromExtraction(proposal);
+        try {
+          const created = await apiAddItem(familyId, {
+            title: d.title, person: d.person, category: d.category, date: d.date,
+            time: timeForApi(d.time), location: d.location || undefined,
+            amount: d.amount || undefined, actionNeeded: d.actionNeeded || undefined,
+            done: false, sourceText: d.sourceText || undefined,
+          });
+          const item = toBoardItem(created);
+          added.push({ item, source: proposal.source });
+          seen.add(key);
+        } catch {
+          // Keep it as a confirm card so Add can be retried.
+          addFailed = true;
+          needsConfirm.push(proposal);
+        }
+      }
+      if (added.length > 0) {
+        setItems(prev => [...prev, ...added.map(a => a.item)]);
+        setOnline(true);
+      }
+      if (addFailed) setOnline(false);
+      setSyncAdded(added);
+      setSyncSkippedDuplicates(skipped);
+      setProposals(needsConfirm);
       setGoogleSyncedOnce(true);
       setGoogleConnected(true);
+      if (added.length > 0) {
+        setToast(`Added ✓ ${added.length} from sync — reminder set day before + morning of`);
+      } else if (skipped > 0 && needsConfirm.length === 0) {
+        setToast("Already on the board — duplicates skipped ✓");
+      }
     } catch {
       setGoogleSyncError("Sync didn't work — Google may not be set up yet, or the board is waking up. Try again in a minute.");
     } finally { setGoogleSyncing(false); }
+  }
+
+  async function undoSyncAdded(entry: SyncAddedItem) {
+    setSyncAdded(prev => prev.filter(a => a.item.id !== entry.item.id));
+    setItems(prev => prev.filter(i => i.id !== entry.item.id));
+    if (!isUuid(entry.item.id)) return;
+    try { await apiDeleteItem(entry.item.id); setOnline(true); }
+    catch {
+      setOnline(false);
+      setSyncAdded(prev => [...prev, entry]);
+      setItems(prev => [...prev, entry.item]);
+      setGoogleSyncError("Couldn't undo that one — board may be waking up. Try Undo again.");
+    }
   }
 
   async function addProposal(proposal: GoogleProposal, index: number) {
@@ -598,7 +685,9 @@ export default function App() {
         amount: d.amount || undefined, actionNeeded: d.actionNeeded || undefined,
         done: false, sourceText: d.sourceText || undefined,
       });
-      setItems(prev => [...prev, toBoardItem(created)]);
+      const item = toBoardItem(created);
+      setItems(prev => [...prev, item]);
+      setSyncAdded(prev => [...prev, { item, source: proposal.source }]);
       setOnline(true);
       setProposals(prev => prev.filter((_, i) => i !== index));
       setToast(`Added ✓ ${d.title} — reminder set day before + morning of`);
@@ -855,9 +944,9 @@ export default function App() {
         <section>
           <button className="link" onClick={() => setScreen("board")}>← Board</button>
           <h2>Automatic sync</h2>
-          <p className="note">Pick <strong>Gmail only, Calendar only, or both</strong> — read-only, and Google only asks for what you tick. Sync proposes deadlines; <strong>nothing is ever auto-saved</strong>. You tap Add or Dismiss on each one.</p>
+          <p className="note">Pick <strong>Gmail only, Calendar only, or both</strong> — read-only, and Google only asks for what you tick. Deadlines with a title and date <strong>auto-save to the board</strong> (duplicates skipped) with Undo; anything missing a title or date waits below for Add or Dismiss.</p>
           <div className="connect-card">
-            <div><strong>✉️ Gmail + 📅 Google Calendar</strong><p>Recent school notices, bills, coupons and RSVPs from Gmail, and upcoming calendar events, become proposals below — only from the sources you tick.</p></div>
+            <div><strong>✉️ Gmail + 📅 Google Calendar</strong><p>Recent school notices, bills, coupons and RSVPs from Gmail, and upcoming calendar events, land on the board below — only from the sources you tick.</p></div>
             <label className="source-toggle">
               <input type="checkbox" checked={syncGmail} onChange={e => setSyncGmail(e.target.checked)} />
               ✉️ Gmail — school notices, bills, coupons, RSVPs
@@ -886,11 +975,33 @@ export default function App() {
             </button>
           )}
           {googleSyncError && <p className="error" role="alert">{googleSyncError}</p>}
-          {googleSyncedOnce && proposals.length === 0 && !googleSyncing && (
-            <p className="empty">No new proposals — you're all caught up ✓</p>
+          {googleSyncedOnce && proposals.length === 0 && syncAdded.length === 0 && !googleSyncing && (
+            <p className="empty">Nothing new — you're all caught up ✓</p>
           )}
+          {syncSkippedDuplicates > 0 && !googleSyncing && (
+            <p className="note">{syncSkippedDuplicates} duplicate{syncSkippedDuplicates === 1 ? "" : "s"} already on the board — skipped.</p>
+          )}
+          {syncAdded.length > 0 && <h3>Added ✓</h3>}
+          {syncAdded.map(entry => (
+            <article key={entry.item.id} className="card proposal-card">
+              <div className="card-main">
+                <strong>{entry.item.title}</strong>
+                <span className="meta">
+                  {entry.source === "gmail" ? "✉️ Gmail" : "📅 Calendar"} · {entry.item.person} · {entry.item.category}
+                  {` · ${prettyDate(entry.item.date)}`}{entry.item.time ? ` · ${entry.item.time}` : ""}
+                  {entry.item.amount ? ` · ${entry.item.amount}` : ""}
+                </span>
+                {entry.item.actionNeeded && <span className="meta">{entry.item.actionNeeded}</span>}
+                {entry.item.location && <span className="meta">📍 {entry.item.location}</span>}
+              </div>
+              <div className="proposal-actions">
+                <button onClick={() => void undoSyncAdded(entry)}>Undo</button>
+              </div>
+            </article>
+          ))}
+          {proposals.length > 0 && <h3>Needs a check</h3>}
           {proposals.map((proposal, index) => (
-            <article key={`${proposal.source}-${index}`} className="card">
+            <article key={`${proposal.source}-${index}`} className="card proposal-card">
               <div className="card-main">
                 <strong>{proposal.title || "Untitled deadline"}</strong>
                 <span className="meta">
@@ -902,15 +1013,15 @@ export default function App() {
                 {proposal.location && <span className="meta">📍 {proposal.location}</span>}
                 {proposal.sourceText && <span className="meta">“{proposal.sourceText}”</span>}
               </div>
-              <div className="row">
+              <div className="proposal-actions">
                 <button className="primary" onClick={() => void addProposal(proposal, index)}>Add</button>
                 <button onClick={() => setProposals(prev => prev.filter((_, i) => i !== index))}>Dismiss</button>
               </div>
             </article>
           ))}
-          <p className="note">Privacy: read-only access, only for what you tick ({syncGmail ? "gmail.readonly" : ""}{syncGmail && syncCalendar ? " + " : ""}{syncCalendar ? "calendar.readonly" : ""}{googleSources.length === 0 ? "nothing ticked yet" : ""}). {syncGmail ? "We read recent deadline-ish mail " : ""}{syncGmail && syncCalendar ? "and " : ""}{syncCalendar ? "the next 14 days of events " : ""}only to propose deadlines. Proposals are never auto-saved, and mail/events are not stored. To add a source later, tick it and reconnect.</p>
+          <p className="note">Privacy: read-only access, only for what you tick ({syncGmail ? "gmail.readonly" : ""}{syncGmail && syncCalendar ? " + " : ""}{syncCalendar ? "calendar.readonly" : ""}{googleSources.length === 0 ? "nothing ticked yet" : ""}). {syncGmail ? "We read recent deadline-ish mail " : ""}{syncGmail && syncCalendar ? "and " : ""}{syncCalendar ? "the next 14 days of events " : ""}only to find deadlines. Confident items (title + date) auto-save to the board with Undo and duplicates are skipped; mail/events themselves are not stored. To add a source later, tick it and reconnect.</p>
           <details><summary>How it works</summary>
-            <p>Tick Gmail, Calendar, or both, connect once with Google, tap Sync now, then Add or Dismiss each proposal — exactly like confirming a screenshot, one tap per item.</p>
+            <p>Tick Gmail, Calendar, or both, connect once with Google, and tap Sync now. Deadlines with a title and date auto-save with Undo (duplicates skipped), just like a confident screenshot read; anything missing a title or date waits for Add or Dismiss.</p>
           </details>
         </section>
       )}
