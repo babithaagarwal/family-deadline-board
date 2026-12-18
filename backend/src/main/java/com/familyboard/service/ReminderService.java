@@ -82,12 +82,12 @@ public class ReminderService {
       text.append("Where: ").append(item.location).append("\n");
     if (item.actionNeeded != null && !item.actionNeeded.isBlank())
       text.append("Action: ").append(item.actionNeeded).append("\n");
-    text.append("\nOpen your board: https://family-deadline-board.vercel.app/");
+    text.append("\nOpen your board: https://snapnudge.vercel.app/");
     boolean emailOk = fam.get().recoveryEmail != null && !fam.get().recoveryEmail.isBlank()
         && mail.sendEmail(fam.get().recoveryEmail, subject, text.toString());
     int pushSent = push.sendToFamily(item.familyId, subject,
         when + ": " + item.title + person + " — " + whenText,
-        "https://family-deadline-board.vercel.app/");
+        "https://snapnudge.vercel.app/");
     boolean ok = emailOk || pushSent > 0;
     if (ok) log.info("{} reminder sent for item {} to family {} (email={}, pushDevices={})",
         when, item.id, item.familyId, emailOk, pushSent);

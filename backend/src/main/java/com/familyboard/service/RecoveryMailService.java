@@ -31,7 +31,7 @@ public class RecoveryMailService {
     String name = family.name == null || family.name.isBlank() ? "your family" : family.name;
     String subject = "Your SnapNudge code";
     String text = "Hi,\n\nThe family code for " + name + " is: " + family.inviteCode
-        + "\n\nOpen https://family-deadline-board.vercel.app/ and choose "
+        + "\n\nOpen https://snapnudge.vercel.app/ and choose "
         + "\"Log in with code\" to get back to your board.\n\n"
         + "If you did not request this, you can ignore this email.";
     sendEmail(family.recoveryEmail, subject, text);
