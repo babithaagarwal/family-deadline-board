@@ -49,3 +49,17 @@ details { margin-top: 14px; color: #3c4a6b; }
 .start-card { background: #fff; border: 1px solid #e3e8f4; border-radius: 16px; padding: 16px; margin: 14px 0; }
 .start-card h2 { margin-top: 0; }
 .error { color: #b91c1c; font-size: 14px; }
+
+/* Responsive fit: never overflow phone width */
+html, body { max-width: 100%; overflow-x: hidden; }
+.app { width: 100%; }
+img, input, select, textarea, button { max-width: 100%; }
+.row > * { min-width: 0; }
+.chips { max-width: 100%; }
+.card, .upload-card, .connect-card { max-width: 100%; overflow-wrap: anywhere; }
+@media (max-width: 480px) {
+  .app { padding: 12px 12px 40px; }
+  h1 { font-size: 21px; }
+  button { padding: 10px 10px; }
+  .upload-title { font-size: 16px; }
+}
