@@ -1,4 +1,4 @@
-// API client for the live Family Deadline Board backend.
+// API client for the live Family Board backend.
 // Render's free tier cold-starts (~30-60s), so requests get a generous
 // timeout and the UI shows a "Waking up the board…" state meanwhile.
 export const API_BASE =
@@ -160,7 +160,7 @@ export function extractText(
 // --- Google Gmail / Calendar sync (read-only, proposals only) ---
 // The family picks Gmail only, Calendar only, or both; connect requests
 // only those scopes and sync only fetches those sources. Sync returns
-// proposed deadlines; nothing is saved until the user taps Add.
+// proposed dates/reminders for the frontend to auto-save or confirm.
 export type GoogleSource = "gmail" | "calendar";
 
 export interface GoogleProposal extends ExtractionDraft {
