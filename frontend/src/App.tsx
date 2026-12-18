@@ -172,8 +172,8 @@ function InstallBanner() {
         {canInstall && !isIOS ? (
           <button type="button" className="install-banner-action"
             onClick={install} disabled={installing}>
-            {installing ? "Installing…"
-              : isAndroid ? "Install on Android" : "Install SnapNudge"}
+            {installing ? "Adding…"
+              : "Add to Home Screen"}
           </button>
         ) : (
           <>
