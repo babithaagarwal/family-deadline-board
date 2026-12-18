@@ -61,8 +61,9 @@ whole family by default, school-first, and simple enough to open for
   staples as one-tap chips (milk, eggs, bread, rice, dal, oil, soap,
   detergent…; bought items join the chips); snap a photo of an empty
   item/receipt and AI reads the item (confident reads auto-save with
-  Undo). "Remind me to check" creates a Saturday 10am
-  "Check what's finished at home" item (no duplicates) so the existing
+  Undo). "Remind me to check" lets you pick multiple days + a time and
+  creates one "Check what's finished at home" item per selected day
+  (no duplicates) so the existing
   day-before + morning-of email/push reminders nudge the household.
   Each to-buy item has "🔎 Find best price": one-tap search links
   (Google Shopping, Walmart, Target, Amazon; quantity stripped from
@@ -176,8 +177,8 @@ The frontend talks to the live API by default; override with
 - [x] Shared household shopping / groceries list: quick-add + qty,
       frequent-item chips (bought items join the chips), snap an empty
       item/receipt for AI extraction, assign a buyer, check off when
-      bought; "Remind me to check" Saturday 10am weekly-check item
-      (deduped) rides the existing email/push reminders
+      bought; "Remind me to check" multi-day weekly-check items
+      (one per selected day, deduped) ride the existing email/push reminders
 - [x] Voice commands (Web Speech API): "add milk, remind tomorrow 9"
       parsed by the same AI extraction (auto-save when confident,
       confirm otherwise); "what's due today" / "shopping list" answered
