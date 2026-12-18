@@ -2,7 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import "./styles.css";
 import {
   addItem as apiAddItem, assignItem as apiAssignItem, createFamily,
-  deleteItem as apiDeleteItem, extractPhoto, extractText, joinFamily,
+  deleteItem as apiDeleteItem, extractPhoto, extractText, getFamily, joinFamily,
+  updateMembers,
   listItems, recoverCode, setRecoveryEmail, toggleDoneItem,
   googleConnectUrl, syncGoogle,
   getPushPublicKey, subscribePush, unsubscribePush, sendFeedback,
@@ -10,7 +11,7 @@ import {
   type ApiBoardItem, type ExtractionDraft, type GoogleProposal, type GoogleSource,
 } from "./api/client";
 
-type Person = "Babitha" | "Suresh" | "Aarushi" | "Ishita" | "Everyone";
+type Person = string; // a family member name, or "Everyone"
 type Category = "school" | "appointment" | "bill" | "coupon" | "signup" | "event" | "shopping" | "other";
 type Screen = "board" | "add" | "confirm" | "item" | "menu" | "settings" | "automatic" | "shopping";
 
@@ -53,17 +54,19 @@ function speechRecognitionCtor(): SpeechRecognitionCtor | undefined {
   return w.SpeechRecognition ?? w.webkitSpeechRecognition;
 }
 
-const PEOPLE: Person[] = ["Babitha", "Suresh", "Aarushi", "Ishita", "Everyone"];
 const CATEGORIES: Category[] = ["school", "appointment", "bill", "coupon", "signup", "event", "shopping", "other"];
 
 // Person colors appear only as small avatar dots; everything else
 // uses one calm blue/teal accent on white/soft gray.
-const PERSON_COLORS: Record<string, string> = {
-  Babitha: "#7c6aae", Suresh: "#4a7fb5", Aarushi: "#b56a8a",
-  Ishita: "#b57a4a", Everyone: "#0f766e",
-};
+const PERSON_PALETTE = [
+  "#7c6aae", "#4a7fb5", "#b56a8a", "#b57a4a",
+  "#5b8a72", "#8a6d3b", "#6a7fb5", "#a85b5b",
+];
 function personColor(name?: string) {
-  return PERSON_COLORS[name ?? ""] ?? PERSON_COLORS.Everyone;
+  if (!name || name === "Everyone") return "#0f766e";
+  let hash = 0;
+  for (let i = 0; i < name.length; i++) hash = (hash * 31 + name.charCodeAt(i)) >>> 0;
+  return PERSON_PALETTE[hash % PERSON_PALETTE.length];
 }
 function PersonAvatar({ name, small, photo }: {
   name: string; small?: boolean; photo?: string;
@@ -321,27 +324,16 @@ function iso(offsetDays: number): string {
   return d.toISOString().slice(0, 10);
 }
 
-function seedItems(): BoardItem[] {
-  return [
-    { id: "seed-1", title: "Half-day dismissal — pick up early", person: "Ishita", category: "school", date: iso(0), time: "12:15", actionNeeded: "Pick up early", assignedTo: "", done: false, sourceText: "Elementary dismissal 12:15pm on half-day." },
-    { id: "seed-2", title: "Half-day dismissal — middle school", person: "Aarushi", category: "school", date: iso(0), time: "11:30", actionNeeded: "Pick up early", assignedTo: "Suresh", done: false, sourceText: "Middle School dismissal 11:30am on half-day." },
-    { id: "seed-3", title: "Orthodontics appointment", person: "Aarushi", category: "appointment", date: iso(4), time: "12:20", location: "Team Memphis Orthodontics", actionNeeded: "Leave by 11:45am", assignedTo: "Babitha", done: false, sourceText: "Appointment reminder: 12:20pm." },
-    { id: "seed-4", title: "Electric bill due", person: "Babitha", category: "bill", date: iso(3), amount: "$142.60", actionNeeded: "Pay online", assignedTo: "", done: false, sourceText: "Your electric bill is due this week." },
-    { id: "seed-5", title: "Coupon expires — 40% off", person: "Babitha", category: "coupon", date: iso(2), actionNeeded: "Use before expiry", assignedTo: "", done: false, sourceText: "40% off coupon expires soon." },
-    { id: "seed-6", title: "Dress-up day at school", person: "Ishita", category: "school", date: iso(6), actionNeeded: "Lay out outfit the night before", assignedTo: "", done: false, sourceText: "Holiday dress-up day this week." },
-    { id: "seed-7", title: "FBLA adviser follow-up", person: "Aarushi", category: "signup", date: iso(10), actionNeeded: "Ask about late registration", assignedTo: "Babitha", done: false, sourceText: "State conference Feb 28–Mar 3, Chattanooga." },
-  ];
-}
 
 // Cached items for a family, used only as an offline fallback when the API
-// is unreachable. Falls back to seed items if nothing is cached yet.
+// is unreachable. Empty when nothing is cached yet.
 function loadCachedItems(familyId: string): BoardItem[] {
   try {
     const raw = localStorage.getItem(`${STORAGE_KEY}:${familyId}`)
       ?? localStorage.getItem(STORAGE_KEY);
     if (raw) return JSON.parse(raw) as BoardItem[];
   } catch { /* fall through to seed */ }
-  return seedItems();
+  return [];
 }
 
 // Jackson may serialize LocalDate/LocalTime as ISO strings or as arrays
@@ -366,7 +358,7 @@ function toBoardItem(api: ApiBoardItem): BoardItem {
   return {
     id: api.id,
     title: api.title ?? "",
-    person: api.person ?? "Babitha",
+    person: api.person ?? "Everyone",
     category: (CATEGORIES as string[]).includes(api.category ?? "")
       ? (api.category as Category) : "other",
     date: normalizeDate(api.date),
@@ -463,9 +455,9 @@ const emptyDraft = (): Draft => ({
 
 // Keyword-heuristic fallback, used only when AI extraction is unavailable.
 // The confirm screen is where a parent verifies either way.
-function draftFromText(text: string): Draft {
+function draftFromText(text: string, people: Person[]): Draft {
   const lower = text.toLowerCase();
-  const person: Person = PEOPLE.find(p => p !== "Everyone" && lower.includes(p.toLowerCase())) ?? "Everyone";
+  const person: Person = people.find(p => p !== "Everyone" && lower.includes(p.toLowerCase())) ?? "Everyone";
   const category: Category =
     /bill|pay|due \$/.test(lower) ? "bill" :
     /coupon|% off|expires/.test(lower) ? "coupon" :
@@ -486,8 +478,8 @@ function draftFromText(text: string): Draft {
 
 // Map an AI extraction result onto the confirm-screen draft, validating
 // person/category/date/time so a bad model answer can't break the form.
-function draftFromExtraction(result: ExtractionDraft, imageUrl?: string): Draft {
-  const person = (PEOPLE as string[]).includes(result.person)
+function draftFromExtraction(result: ExtractionDraft, people: Person[], imageUrl?: string): Draft {
+  const person = people.includes(result.person)
     ? (result.person as Person) : "Everyone";
   const category = (CATEGORIES as string[]).includes(result.category)
     ? (result.category as Category) : "other";
@@ -585,7 +577,20 @@ export default function App() {
   // failures read as "reconnecting", not "offline".
   const [syncFailures, setSyncFailures] = useState(0);
   const refreshInFlight = useRef(false);
+  const [members, setMembers] = useState<string[]>(() => {
+    try {
+      const parsed = familyId
+        ? JSON.parse(localStorage.getItem(`snapnudge-members:${familyId}`) ?? "[]")
+        : [];
+      return Array.isArray(parsed) ? parsed.filter(m => typeof m === "string") : [];
+    } catch { return []; }
+  });
+  const PEOPLE: Person[] = [...members, "Everyone"];
   const [startName, setStartName] = useState("");
+  const [startMembers, setStartMembers] = useState<string[]>(["", ""]);
+  const [memberEdits, setMemberEdits] = useState<{ original: string; name: string }[]>([]);
+  const [membersBusy, setMembersBusy] = useState(false);
+  const [membersError, setMembersError] = useState("");
   const [startCode, setStartCode] = useState("");
   const [startEmail, setStartEmail] = useState("");
   const [recoverEmail, setRecoverEmail] = useState("");
@@ -638,7 +643,7 @@ export default function App() {
     } catch { return {}; }
   });
   const [photoBusy, setPhotoBusy] = useState("");
-  const photoTargetRef = useRef<Person>("Babitha");
+  const photoTargetRef = useRef<Person>("Everyone");
   const photoFileRef = useRef<HTMLInputElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const shopFileRef = useRef<HTMLInputElement>(null);
@@ -687,6 +692,14 @@ export default function App() {
     if (refreshInFlight.current) return;
     refreshInFlight.current = true;
     if (!quiet) setSyncing(true);
+    void getFamily(fid).then(fam => {
+      if (Array.isArray(fam.members)) {
+        setMembers(fam.members);
+        try {
+          localStorage.setItem(`snapnudge-members:${fid}`, JSON.stringify(fam.members));
+        } catch { /* cache is best-effort */ }
+      }
+    }).catch(() => { /* keep cached members */ });
     void listMemberPhotos(fid).then(photos => {
       setMemberPhotos(photos);
       try {
@@ -730,11 +743,15 @@ export default function App() {
     return () => clearTimeout(timer);
   }, [familyId, online, syncFailures, refreshItems]);
 
-  function adoptFamily(id: string, code: string, name: string) {
+  function adoptFamily(id: string, code: string, name: string, familyMembers: string[] = []) {
     localStorage.setItem(FAMILY_ID_KEY, id);
     localStorage.setItem(INVITE_CODE_KEY, code);
     localStorage.setItem(FAMILY_NAME_KEY, name);
+    try {
+      localStorage.setItem(`snapnudge-members:${id}`, JSON.stringify(familyMembers));
+    } catch { /* cache is best-effort */ }
     setInviteCode(code); setFamilyName(name); setOnline(null); setItems([]);
+    setMembers(familyMembers); setFilter("All");
     setMemberPhotos({});
     setFamilyId(id); setScreen("board");
   }
@@ -742,14 +759,23 @@ export default function App() {
   async function handleCreateFamily() {
     const name = startName.trim() || "Our family";
     const email = startEmail.trim();
+    const newMembers = [...new Set(startMembers.map(m => m.trim()).filter(Boolean))];
+    if (newMembers.length === 0) {
+      setStartError("Add at least one family member — who is this board for?");
+      return;
+    }
+    if (newMembers.some(m => m.toLowerCase() === "everyone")) {
+      setStartError('"Everyone" is reserved for whole-family items — use a real name.');
+      return;
+    }
     if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
       setStartError("That recovery email doesn't look right — check it or leave it blank.");
       return;
     }
     setStartBusy(true); setStartError("");
     try {
-      const fam = await createFamily(name, email || undefined);
-      adoptFamily(fam.id, fam.inviteCode, fam.name ?? name);
+      const fam = await createFamily(name, email || undefined, newMembers);
+      adoptFamily(fam.id, fam.inviteCode, fam.name ?? name, fam.members ?? newMembers);
       setToast(`Board created — invite code ${fam.inviteCode}`);
     } catch {
       setStartError("Couldn't reach the board service. It may be waking up — try again in a minute.");
@@ -761,7 +787,7 @@ export default function App() {
     setStartBusy(true); setStartError("");
     try {
       const fam = await joinFamily(startCode);
-      adoptFamily(fam.id, fam.inviteCode, fam.name ?? "");
+      adoptFamily(fam.id, fam.inviteCode, fam.name ?? "", fam.members ?? []);
       setToast("Joined the family board ✓");
     } catch {
       setStartError("That code didn't work, or the service is waking up. Check the code and try again.");
@@ -915,13 +941,73 @@ export default function App() {
     }
   }
 
+  // Menu member editor opens with the current names; rows keep their
+  // original name so a rename can carry items/photos over.
+  useEffect(() => {
+    if (screen === "menu") {
+      setMemberEdits(members.length > 0
+        ? members.map(m => ({ original: m, name: m }))
+        : [{ original: "", name: "" }]);
+      setMembersError("");
+    }
+    // Only on entering Menu — a background refresh must not wipe edits.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [screen]);
+
+  async function handleSaveMembers() {
+    const next = [...new Set(memberEdits.map(e => e.name.trim()).filter(Boolean))];
+    if (next.length === 0) { setMembersError("Add at least one family member."); return; }
+    if (next.some(m => m.toLowerCase() === "everyone")) {
+      setMembersError('"Everyone" is reserved for whole-family items — use a real name.');
+      return;
+    }
+    const renames: Record<string, string> = {};
+    for (const edit of memberEdits) {
+      const to = edit.name.trim();
+      if (edit.original && to && edit.original !== to) renames[edit.original] = to;
+    }
+    const removed = members.filter(m => !next.includes(m) && !(m in renames));
+    setMembersBusy(true); setMembersError("");
+    try {
+      const fam = await updateMembers(familyId, next, renames);
+      const saved = fam.members ?? next;
+      setMembers(saved);
+      setMemberEdits(saved.map(m => ({ original: m, name: m })));
+      try {
+        localStorage.setItem(`snapnudge-members:${familyId}`, JSON.stringify(saved));
+      } catch { /* cache is best-effort */ }
+      // Mirror rename/remove locally; backend already updated its copies.
+      const remap = (name?: string) => !name || name === "Everyone" ? name
+        : renames[name] ?? (removed.includes(name) ? "Everyone" : name);
+      setItems(prev => prev.map(i => ({
+        ...i, person: remap(i.person) ?? "Everyone", assignedTo: remap(i.assignedTo),
+      })));
+      setMemberPhotos(prev => {
+        const photos: Record<string, string> = {};
+        for (const [person, photo] of Object.entries(prev)) {
+          if (removed.includes(person)) continue;
+          const to = renames[person] ?? person;
+          if (!(to in photos)) photos[to] = photo;
+        }
+        try {
+          localStorage.setItem(`snapnudge-photos:${familyId}`, JSON.stringify(photos));
+        } catch { /* cache is best-effort */ }
+        return photos;
+      });
+      if (filter !== "All" && !saved.includes(filter)) setFilter("All");
+      setToast("Family members saved ✓");
+    } catch {
+      setMembersError("Couldn't save members — the board may be waking up. Try again in a minute.");
+    } finally { setMembersBusy(false); }
+  }
+
   function switchFamily() {
     if (!window.confirm("Log out? You'll need your family code to log back in.")) return;
     localStorage.removeItem(FAMILY_ID_KEY);
     localStorage.removeItem(INVITE_CODE_KEY);
     localStorage.removeItem(FAMILY_NAME_KEY);
     setFamilyId(""); setInviteCode(""); setFamilyName("");
-    setItems([]); setMemberPhotos({}); setOnline(null); setScreen("board");
+    setItems([]); setMemberPhotos({}); setMembers([]); setFilter("All"); setOnline(null); setScreen("board");
   }
   useEffect(() => {
     localStorage.setItem(SYNC_KEY, JSON.stringify({
@@ -948,7 +1034,7 @@ export default function App() {
   // Confident AI reads (invites especially) save straight to the board
   // with an Undo toast; anything shaky still goes to confirm first.
   async function handleExtraction(result: ExtractionDraft, imageUrl?: string) {
-    const extracted = draftFromExtraction(result, imageUrl);
+    const extracted = draftFromExtraction(result, PEOPLE, imageUrl);
     const confident = (result.confidence ?? 0) >= 0.85
       && extracted.title.trim() !== ""
       && (extracted.category === "shopping"
@@ -997,7 +1083,7 @@ export default function App() {
       const result = await extractText(text, iso(0), [...PEOPLE]);
       await handleExtraction(result);
     } catch {
-      setDraft(draftFromText(text));
+      setDraft(draftFromText(text, PEOPLE));
       setExtractNote("AI couldn't read that text — drafted from keywords instead. Check every field.");
       setScreen("confirm");
     } finally {
@@ -1124,7 +1210,7 @@ export default function App() {
         }
         const key = dedupeKey(title, proposal.date);
         if (seen.has(key)) { skipped++; continue; }
-        const d = draftFromExtraction(proposal);
+        const d = draftFromExtraction(proposal, PEOPLE);
         try {
           const created = await apiAddItem(familyId, {
             title: d.title, person: d.person, category: d.category, date: d.date,
@@ -1176,7 +1262,7 @@ export default function App() {
   }
 
   async function addProposal(proposal: GoogleProposal, index: number) {
-    const d = draftFromExtraction(proposal);
+    const d = draftFromExtraction(proposal, PEOPLE);
     try {
       const created = await apiAddItem(familyId, {
         title: d.title, person: d.person, category: d.category, date: d.date,
@@ -1310,7 +1396,7 @@ export default function App() {
       const result = await extractText(transcript, iso(0), [...PEOPLE]);
       await handleExtraction(result);
     } catch {
-      setDraft(draftFromText(transcript));
+      setDraft(draftFromText(transcript, PEOPLE));
       setExtractNote("AI couldn't read that — drafted from keywords instead. Check every field.");
       setScreen("confirm");
     } finally { setExtracting(false); }
@@ -1499,6 +1585,29 @@ export default function App() {
             <input value={startName} onChange={e => setStartName(e.target.value)}
               placeholder="e.g. Agarwal family" disabled={startBusy} />
           </label>
+          <p className="note">Who is this board for? Add each family member — items get sorted by person.</p>
+          {startMembers.map((member, i) => (
+            <div className="row member-row" key={i}>
+              <input value={member} maxLength={40} disabled={startBusy}
+                placeholder={i === 0 ? "Your name" : "Family member name"}
+                aria-label={`Family member ${i + 1}`}
+                onChange={e => setStartMembers(prev =>
+                  prev.map((m, j) => (j === i ? e.target.value : m)))} />
+              {startMembers.length > 1 && (
+                <button type="button" className="member-remove" disabled={startBusy}
+                  aria-label={`Remove member ${i + 1}`}
+                  onClick={() => setStartMembers(prev => prev.filter((_, j) => j !== i))}>
+                  Remove
+                </button>
+              )}
+            </div>
+          ))}
+          {startMembers.length < 12 && (
+            <button type="button" className="link" disabled={startBusy}
+              onClick={() => setStartMembers(prev => [...prev, ""])}>
+              + Add another member
+            </button>
+          )}
           <label>Recovery email <span className="note">(optional)</span>
             <input type="email" value={startEmail} onChange={e => setStartEmail(e.target.value)}
               placeholder="you@example.com" disabled={startBusy} autoComplete="email" />
@@ -1555,7 +1664,7 @@ export default function App() {
           </p>
         </div>
         <div className="header-avatars" aria-hidden="true">
-          {PEOPLE.slice(0, 4).map(p => <PersonAvatar key={p} name={p} small photo={memberPhotos[p]} />)}
+          {members.slice(0, 4).map(p => <PersonAvatar key={p} name={p} small photo={memberPhotos[p]} />)}
         </div>
       </header>
       {online === false && (
@@ -1570,6 +1679,16 @@ export default function App() {
       {screen === "board" && (
         <>
           <InstallBanner />
+          {members.length === 0 && online === true && (
+            <section className="install-banner">
+              <div className="install-banner-text">
+                <strong>👨‍👩‍👧‍👦 Who is this board for?</strong>
+                <span>Add your family members so items sort by person.</span>
+                <button type="button" className="install-banner-action"
+                  onClick={() => setScreen("menu")}>Add family members</button>
+              </div>
+            </section>
+          )}
           <section className="upload-card">
             <div className="upload-title">Add in seconds</div>
             <div className="row">
@@ -1946,7 +2065,33 @@ export default function App() {
             <HowItWorks />
           </details>
           <h3>Board members</h3>
-          <p className="note">Tap a photo or initial to add or change their photo.</p>
+          <p className="note">Add, rename or remove family members, then Save. Tap a photo or initial to add or change their photo.</p>
+          {memberEdits.map((edit, i) => (
+            <div className="row member-row" key={i}>
+              <input value={edit.name} maxLength={40} disabled={membersBusy}
+                placeholder="Family member name" aria-label={`Member ${i + 1} name`}
+                onChange={e => setMemberEdits(prev =>
+                  prev.map((row, j) => (j === i ? { ...row, name: e.target.value } : row)))} />
+              {memberEdits.length > 1 && (
+                <button type="button" className="member-remove" disabled={membersBusy}
+                  aria-label={`Remove ${edit.name || `member ${i + 1}`}`}
+                  onClick={() => setMemberEdits(prev => prev.filter((_, j) => j !== i))}>
+                  Remove
+                </button>
+              )}
+            </div>
+          ))}
+          {memberEdits.length < 12 && (
+            <button type="button" className="link" disabled={membersBusy}
+              onClick={() => setMemberEdits(prev => [...prev, { original: "", name: "" }])}>
+              + Add another member
+            </button>
+          )}
+          {membersError && <p className="error" role="alert">{membersError}</p>}
+          <button type="button" className="primary wide" disabled={membersBusy}
+            onClick={() => void handleSaveMembers()}>
+            {membersBusy ? "Saving…" : "Save family members"}
+          </button>
           <input ref={photoFileRef} type="file" accept="image/*" hidden
             onChange={e => {
               void onMemberPhoto(photoTargetRef.current, e.target.files?.[0]);

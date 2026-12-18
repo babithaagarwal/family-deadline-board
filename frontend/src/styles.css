@@ -287,3 +287,8 @@ button.avatar-btn .avatar { width: 44px; height: 44px; font-size: 17px; }
   background: #fff; border: 1px solid #d4dade; border-radius: 50%;
   width: 20px; height: 20px; display: grid; place-items: center; }
 button.avatar-remove { min-height: 0; padding: 2px 4px; font-size: 12px; }
+
+/* Family member name rows (create + Menu editor) */
+.member-row { align-items: center; margin: 6px 0; }
+.member-row input { min-width: 0; }
+.member-row .member-remove { flex: none; }
