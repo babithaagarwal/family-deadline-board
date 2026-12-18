@@ -36,8 +36,15 @@ import java.util.Map;
 @RequestMapping("/api/extract")
 public class ExtractionController {
   private static final Logger log = LoggerFactory.getLogger(ExtractionController.class);
-  private static final String GEMINI_URL =
-      "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent";
+  // Tried in order until one returns 200: model availability varies by
+  // API key/project, and a 404 for one name should not kill extraction.
+  private static final List<String> GEMINI_MODELS = List.of(
+      "gemini-2.5-flash",
+      "gemini-2.5-flash-lite",
+      "gemini-flash-latest",
+      "gemini-2.0-flash-001");
+  private static final String GEMINI_URL_TEMPLATE =
+      "https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent";
   private static final List<String> FIELDS = List.of(
       "title", "person", "category", "date", "time", "location",
       "amount", "actionNeeded", "sourceText", "confidence");
@@ -139,16 +146,27 @@ public class ExtractionController {
       requestBody.set("contents", contents);
       requestBody.set("generationConfig", generationConfig);
 
-      HttpRequest req = HttpRequest.newBuilder()
-          .uri(URI.create(GEMINI_URL))
-          .timeout(Duration.ofSeconds(60))
-          .header("x-goog-api-key", apiKey)
-          .header("Content-Type", "application/json")
-          .POST(HttpRequest.BodyPublishers.ofString(mapper.writeValueAsString(requestBody)))
-          .build();
-      HttpResponse<String> res = http.send(req, HttpResponse.BodyHandlers.ofString());
-      if (res.statusCode() >= 300) {
-        log.warn("Gemini extraction failed with status {}", res.statusCode());
+      String payload = mapper.writeValueAsString(requestBody);
+      HttpResponse<String> res = null;
+      for (String model : GEMINI_MODELS) {
+        HttpRequest req = HttpRequest.newBuilder()
+            .uri(URI.create(String.format(GEMINI_URL_TEMPLATE, model)))
+            .timeout(Duration.ofSeconds(60))
+            .header("x-goog-api-key", apiKey)
+            .header("Content-Type", "application/json")
+            .POST(HttpRequest.BodyPublishers.ofString(payload))
+            .build();
+        res = http.send(req, HttpResponse.BodyHandlers.ofString());
+        if (res.statusCode() == 200) {
+          break;
+        }
+        String errorBody = res.body() == null ? "" : res.body();
+        log.warn("Gemini model {} failed with status {}: {}",
+            model, res.statusCode(),
+            errorBody.substring(0, Math.min(300, errorBody.length())));
+        res = null;
+      }
+      if (res == null) {
         return error(HttpStatus.SERVICE_UNAVAILABLE, "AI extraction failed");
       }
 
