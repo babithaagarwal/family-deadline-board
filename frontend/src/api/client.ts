@@ -9,6 +9,7 @@ export interface ApiFamily {
   id: string;
   name?: string | null;
   inviteCode: string;
+  recoveryEmail?: string | null;
 }
 
 // Backend BoardItem as serialized by Jackson. LocalDate/LocalTime may arrive
@@ -66,15 +67,32 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   }
 }
 
-export function createFamily(name: string): Promise<ApiFamily> {
+export function createFamily(name: string, recoveryEmail?: string): Promise<ApiFamily> {
   return request<ApiFamily>("/families", {
     method: "POST",
-    body: JSON.stringify({ name }),
+    body: JSON.stringify({ name, recoveryEmail: recoveryEmail?.trim() || undefined }),
+  });
+}
+
+// Ask the backend to email the family code to the recovery address on
+// file. The response is intentionally generic either way.
+export function recoverCode(email: string): Promise<{ message: string }> {
+  return request<{ message: string }>("/families/recover", {
+    method: "POST",
+    body: JSON.stringify({ email: email.trim() }),
   });
 }
 
 export function joinFamily(code: string): Promise<ApiFamily> {
   return request<ApiFamily>(`/families/join/${encodeURIComponent(code.trim().toUpperCase())}`);
+}
+
+// Attach or update the recovery email on an existing board.
+export function setRecoveryEmail(familyId: string, email: string): Promise<ApiFamily> {
+  return request<ApiFamily>(`/families/${familyId}/recovery-email`, {
+    method: "PATCH",
+    body: JSON.stringify({ email: email.trim() }),
+  });
 }
 
 export function listItems(familyId: string): Promise<ApiBoardItem[]> {
