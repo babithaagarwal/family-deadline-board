@@ -35,6 +35,8 @@ input, select, textarea { font: inherit; font-weight: 400; padding: 11px; border
 .connect-card { background: #fff; border: 1px solid #e3e8f4; border-radius: 14px; padding: 14px; margin-bottom: 12px;
   display: flex; flex-direction: column; gap: 10px; }
 .connect-card p { margin: 4px 0 0; color: #5b6478; font-size: 14px; }
+label.source-toggle { flex-direction: row; align-items: center; gap: 10px; cursor: pointer; }
+label.source-toggle input { width: auto; padding: 0; }
 .invite { font-size: 22px; font-weight: 800; letter-spacing: .08em; background: #fff; border: 1px dashed #2563eb;
   border-radius: 12px; padding: 14px; text-align: center; }
 .empty { color: #5b6478; text-align: center; padding: 28px 0; }

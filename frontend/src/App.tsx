@@ -5,7 +5,7 @@ import {
   deleteItem as apiDeleteItem, extractPhoto, extractText, joinFamily,
   listItems, recoverCode, setRecoveryEmail, toggleDoneItem,
   googleConnectUrl, syncGoogle,
-  type ApiBoardItem, type ExtractionDraft, type GoogleProposal,
+  type ApiBoardItem, type ExtractionDraft, type GoogleProposal, type GoogleSource,
 } from "./api/client";
 
 type Person = "Babitha" | "Suresh" | "Aarushi" | "Ishita" | "Everyone";
@@ -259,6 +259,20 @@ export default function App() {
   const [googleConnected, setGoogleConnected] = useState<boolean>(() => {
     try { return Boolean(JSON.parse(localStorage.getItem(SYNC_KEY) ?? "{}").google); } catch { return false; }
   });
+  // Gmail / Calendar choice: both on by default, remembered across the
+  // Google consent redirect and later visits.
+  const [syncGmail, setSyncGmail] = useState<boolean>(() => {
+    try { return JSON.parse(localStorage.getItem(SYNC_KEY) ?? "{}").gmail !== false; } catch { return true; }
+  });
+  const [syncCalendar, setSyncCalendar] = useState<boolean>(() => {
+    try { return JSON.parse(localStorage.getItem(SYNC_KEY) ?? "{}").calendar !== false; } catch { return true; }
+  });
+  const googleSources: GoogleSource[] = [
+    ...(syncGmail ? ["gmail" as const] : []),
+    ...(syncCalendar ? ["calendar" as const] : []),
+  ];
+  const googleSourcesLabel = syncGmail && syncCalendar
+    ? "Gmail & Calendar" : syncGmail ? "Gmail" : syncCalendar ? "Calendar" : "";
   const [proposals, setProposals] = useState<GoogleProposal[]>([]);
   const [googleSyncing, setGoogleSyncing] = useState(false);
   const [googleSyncError, setGoogleSyncError] = useState("");
@@ -403,7 +417,11 @@ export default function App() {
     setFamilyId(""); setInviteCode(""); setFamilyName("");
     setItems([]); setOnline(null); setScreen("board");
   }
-  useEffect(() => { localStorage.setItem(SYNC_KEY, JSON.stringify({ google: googleConnected })); }, [googleConnected]);
+  useEffect(() => {
+    localStorage.setItem(SYNC_KEY, JSON.stringify({
+      google: googleConnected, gmail: syncGmail, calendar: syncCalendar,
+    }));
+  }, [googleConnected, syncGmail, syncCalendar]);
   useEffect(() => {
     if (!toast) return;
     const t = setTimeout(() => { setToast(""); setUndoItemId(""); }, undoItemId ? 8000 : 3500);
@@ -559,10 +577,10 @@ export default function App() {
   }
 
   async function handleGoogleSync() {
-    if (!familyId || googleSyncing) return;
+    if (!familyId || googleSyncing || googleSources.length === 0) return;
     setGoogleSyncing(true); setGoogleSyncError("");
     try {
-      const found = await syncGoogle(familyId, [...PEOPLE]);
+      const found = await syncGoogle(familyId, [...PEOPLE], googleSources);
       setProposals(found);
       setGoogleSyncedOnce(true);
       setGoogleConnected(true);
@@ -837,23 +855,34 @@ export default function App() {
         <section>
           <button className="link" onClick={() => setScreen("board")}>← Board</button>
           <h2>Automatic sync</h2>
-          <p className="note">One Google connect covers <strong>both Gmail and Google Calendar</strong> — read-only. Sync proposes deadlines; <strong>nothing is ever auto-saved</strong>. You tap Add or Dismiss on each one.</p>
+          <p className="note">Pick <strong>Gmail only, Calendar only, or both</strong> — read-only, and Google only asks for what you tick. Sync proposes deadlines; <strong>nothing is ever auto-saved</strong>. You tap Add or Dismiss on each one.</p>
           <div className="connect-card">
-            <div><strong>✉️ Gmail + 📅 Google Calendar</strong><p>Recent school notices, bills, coupons and RSVPs from Gmail, plus upcoming calendar events, become proposals below.</p></div>
+            <div><strong>✉️ Gmail + 📅 Google Calendar</strong><p>Recent school notices, bills, coupons and RSVPs from Gmail, and upcoming calendar events, become proposals below — only from the sources you tick.</p></div>
+            <label className="source-toggle">
+              <input type="checkbox" checked={syncGmail} onChange={e => setSyncGmail(e.target.checked)} />
+              ✉️ Gmail — school notices, bills, coupons, RSVPs
+            </label>
+            <label className="source-toggle">
+              <input type="checkbox" checked={syncCalendar} onChange={e => setSyncCalendar(e.target.checked)} />
+              📅 Google Calendar — upcoming events
+            </label>
+            {googleSources.length === 0 && (
+              <p className="error" role="alert">Pick at least one — Gmail, Calendar, or both.</p>
+            )}
             {googleConnected ? (
-              <button className="primary" disabled={googleSyncing} onClick={() => void handleGoogleSync()}>
-                {googleSyncing ? "Reading Gmail & Calendar…" : "Sync now"}
+              <button className="primary" disabled={googleSyncing || googleSources.length === 0} onClick={() => void handleGoogleSync()}>
+                {googleSyncing ? `Reading ${googleSourcesLabel}…` : "Sync now"}
               </button>
             ) : (
-              <button className="primary" onClick={() => { window.location.href = googleConnectUrl(familyId); }}>
-                Connect Gmail &amp; Calendar
+              <button className="primary" disabled={googleSources.length === 0} onClick={() => { window.location.href = googleConnectUrl(familyId, googleSources); }}>
+                Connect {googleSourcesLabel || "Gmail & Calendar"}
               </button>
             )}
             {googleConnected && <span className="badge assigned">✓ Google connected (read-only)</span>}
           </div>
           {googleConnected && (
-            <button className="link" onClick={() => { window.location.href = googleConnectUrl(familyId); }}>
-              Reconnect / switch Google account
+            <button className="link" disabled={googleSources.length === 0} onClick={() => { window.location.href = googleConnectUrl(familyId, googleSources); }}>
+              Reconnect / switch Google account / change sources
             </button>
           )}
           {googleSyncError && <p className="error" role="alert">{googleSyncError}</p>}
@@ -879,9 +908,9 @@ export default function App() {
               </div>
             </article>
           ))}
-          <p className="note">Privacy: read-only access (gmail.readonly + calendar.readonly). We read recent deadline-ish mail and the next 14 days of events only to propose deadlines. Proposals are never auto-saved, and mail/events are not stored.</p>
+          <p className="note">Privacy: read-only access, only for what you tick ({syncGmail ? "gmail.readonly" : ""}{syncGmail && syncCalendar ? " + " : ""}{syncCalendar ? "calendar.readonly" : ""}{googleSources.length === 0 ? "nothing ticked yet" : ""}). {syncGmail ? "We read recent deadline-ish mail " : ""}{syncGmail && syncCalendar ? "and " : ""}{syncCalendar ? "the next 14 days of events " : ""}only to propose deadlines. Proposals are never auto-saved, and mail/events are not stored. To add a source later, tick it and reconnect.</p>
           <details><summary>How it works</summary>
-            <p>Connect once with Google, tap Sync now, then Add or Dismiss each proposal — exactly like confirming a screenshot, one tap per item.</p>
+            <p>Tick Gmail, Calendar, or both, connect once with Google, tap Sync now, then Add or Dismiss each proposal — exactly like confirming a screenshot, one tap per item.</p>
           </details>
         </section>
       )}
