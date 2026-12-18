@@ -1,11 +1,230 @@
 package com.familyboard.controller;
-import org.springframework.web.bind.annotation.*;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.time.Duration;
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
-// TODO: call vision LLM server-side with the schema in docs/deployment-plan.md.
-// Never auto-save: return the draft, frontend shows Confirm screen.
-@RestController @RequestMapping("/api/extract")
+
+// Real AI extraction via Google Gemini (server-side only; the API key
+// never reaches the browser). Returns a DRAFT deadline for the confirm
+// screen — never auto-saves. Requires GEMINI_API_KEY in the environment;
+// without it (or if Gemini fails) returns 503 so the frontend can fall
+// back to manual entry. No SDK dependency: one POST with
+// java.net.http.HttpClient, JSON via Jackson (already on the classpath
+// through spring-boot-starter-web).
+@RestController
+@RequestMapping("/api/extract")
 public class ExtractionController {
-  @PostMapping("/text") public Map<String,Object> fromText(@RequestBody Map<String,String> body){
-    return Map.of("title","(draft)","sourceText",body.getOrDefault("text",""),"confidence",0.0,"needsConfirm",true);
+  private static final Logger log = LoggerFactory.getLogger(ExtractionController.class);
+  private static final String GEMINI_URL =
+      "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent";
+  private static final List<String> FIELDS = List.of(
+      "title", "person", "category", "date", "time", "location",
+      "amount", "actionNeeded", "sourceText", "confidence");
+
+  private final String apiKey;
+  private final ObjectMapper mapper = new ObjectMapper();
+  private final HttpClient http = HttpClient.newBuilder()
+      .connectTimeout(Duration.ofSeconds(10)).build();
+
+  public ExtractionController(@Value("${GEMINI_API_KEY:}") String apiKey) {
+    this.apiKey = apiKey;
+  }
+
+  // Photo/screenshot extraction.
+  // Body: {imageBase64, mimeType, today (yyyy-mm-dd), people: [names]}
+  @PostMapping("/photo")
+  public ResponseEntity<Map<String, Object>> fromPhoto(@RequestBody Map<String, Object> body) {
+    String imageBase64 = str(body.get("imageBase64"));
+    if (imageBase64.isBlank()) {
+      return error(HttpStatus.BAD_REQUEST, "imageBase64 is required");
+    }
+    String mimeType = str(body.get("mimeType"));
+    if (mimeType.isBlank()) mimeType = "image/jpeg";
+    // Accept a data URL too, just in case a client sends one.
+    int comma = imageBase64.indexOf(',');
+    if (imageBase64.startsWith("data:") && comma > 0) {
+      imageBase64 = imageBase64.substring(comma + 1);
+    }
+
+    ObjectNode inlineData = mapper.createObjectNode();
+    inlineData.put("mimeType", mimeType);
+    inlineData.put("data", imageBase64);
+    ObjectNode imagePart = mapper.createObjectNode();
+    imagePart.set("inlineData", inlineData);
+
+    return extract(prompt(body, "the attached photo/screenshot of a notice"), imagePart);
+  }
+
+  // Pasted-text extraction. Body: {text, today, people}
+  @PostMapping("/text")
+  public ResponseEntity<Map<String, Object>> fromText(@RequestBody Map<String, Object> body) {
+    String text = str(body.get("text"));
+    if (text.isBlank()) {
+      return error(HttpStatus.BAD_REQUEST, "text is required");
+    }
+    return extract(prompt(body, "the notice text below") + "\n\nNotice text:\n" + text, null);
+  }
+
+  private String prompt(Map<String, Object> body, String source) {
+    String today = str(body.get("today"));
+    if (today.isBlank()) today = LocalDate.now().toString();
+    List<String> people = people(body.get("people"));
+    String peopleList = people.isEmpty() ? "[]" : String.join(", ", people);
+    return "You extract one family deadline from " + source + " "
+        + "(a school notice, bill, appointment, coupon, or sign-up).\n"
+        + "Today is " + today + ". Resolve relative dates like \"tomorrow\" or "
+        + "\"this Friday\" against today.\n"
+        + "Family members: " + peopleList + ".\n"
+        + "Reply with ONLY a JSON object, no markdown, no explanation, with exactly these fields:\n"
+        + "{\n"
+        + "  \"title\": \"short deadline title\",\n"
+        + "  \"person\": \"one of the family members above, or \\\"\\\" if unclear\",\n"
+        + "  \"category\": \"school|appointment|bill|coupon|signup|other\",\n"
+        + "  \"date\": \"yyyy-mm-dd\",\n"
+        + "  \"time\": \"HH:mm in 24h, or \\\"\\\" if none\",\n"
+        + "  \"location\": \"place, or \\\"\\\"\",\n"
+        + "  \"amount\": \"money amount like $42.50, or \\\"\\\"\",\n"
+        + "  \"actionNeeded\": \"what the parent must do, or \\\"\\\"\",\n"
+        + "  \"sourceText\": \"the exact relevant line from the notice\",\n"
+        + "  \"confidence\": 0.0\n"
+        + "}\n"
+        + "confidence is a number from 0 to 1 for how sure you are overall. "
+        + "If there is no clear deadline, still return the JSON with your best "
+        + "guess and a low confidence.";
+  }
+
+  private ResponseEntity<Map<String, Object>> extract(String prompt, ObjectNode imagePart) {
+    if (apiKey == null || apiKey.isBlank()) {
+      log.warn("GEMINI_API_KEY is not set; AI extraction unavailable");
+      return error(HttpStatus.SERVICE_UNAVAILABLE, "AI extraction not configured");
+    }
+    try {
+      ArrayNode parts = mapper.createArrayNode();
+      if (imagePart != null) parts.add(imagePart);
+      ObjectNode textPart = mapper.createObjectNode();
+      textPart.put("text", prompt);
+      parts.add(textPart);
+
+      ObjectNode content = mapper.createObjectNode();
+      content.set("parts", parts);
+      ArrayNode contents = mapper.createArrayNode();
+      contents.add(content);
+
+      ObjectNode generationConfig = mapper.createObjectNode();
+      generationConfig.put("temperature", 0.1);
+      generationConfig.put("responseMimeType", "application/json");
+
+      ObjectNode requestBody = mapper.createObjectNode();
+      requestBody.set("contents", contents);
+      requestBody.set("generationConfig", generationConfig);
+
+      HttpRequest req = HttpRequest.newBuilder()
+          .uri(URI.create(GEMINI_URL))
+          .timeout(Duration.ofSeconds(60))
+          .header("x-goog-api-key", apiKey)
+          .header("Content-Type", "application/json")
+          .POST(HttpRequest.BodyPublishers.ofString(mapper.writeValueAsString(requestBody)))
+          .build();
+      HttpResponse<String> res = http.send(req, HttpResponse.BodyHandlers.ofString());
+      if (res.statusCode() >= 300) {
+        log.warn("Gemini extraction failed with status {}", res.statusCode());
+        return error(HttpStatus.SERVICE_UNAVAILABLE, "AI extraction failed");
+      }
+
+      String text = responseText(res.body());
+      Map<String, Object> draft = parseDraft(text);
+      if (draft == null) {
+        log.warn("Gemini extraction returned unparseable output");
+        return error(HttpStatus.SERVICE_UNAVAILABLE, "AI extraction failed");
+      }
+      draft.put("needsConfirm", true);
+      return ResponseEntity.ok(draft);
+    } catch (Exception e) {
+      log.warn("Gemini extraction failed: {}", e.getMessage());
+      return error(HttpStatus.SERVICE_UNAVAILABLE, "AI extraction failed");
+    }
+  }
+
+  // candidates[0].content.parts[*].text, concatenated.
+  private String responseText(String responseJson) throws Exception {
+    JsonNode root = mapper.readTree(responseJson);
+    JsonNode parts = root.path("candidates").path(0).path("content").path("parts");
+    StringBuilder sb = new StringBuilder();
+    if (parts.isArray()) {
+      for (JsonNode part : parts) {
+        if (part.hasNonNull("text")) sb.append(part.get("text").asText());
+      }
+    }
+    return sb.toString();
+  }
+
+  // Parse the model's JSON (tolerating code fences / surrounding prose)
+  // and normalize to exactly the fields the frontend expects.
+  @SuppressWarnings("unchecked")
+  private Map<String, Object> parseDraft(String text) {
+    if (text == null) return null;
+    String cleaned = text.trim()
+        .replaceAll("(?s)^```(?:json)?\\s*", "")
+        .replaceAll("(?s)\\s*```$", "")
+        .trim();
+    int start = cleaned.indexOf('{');
+    int end = cleaned.lastIndexOf('}');
+    if (start < 0 || end <= start) return null;
+    try {
+      Map<String, Object> parsed = mapper.readValue(
+          cleaned.substring(start, end + 1), Map.class);
+      Map<String, Object> draft = new LinkedHashMap<>();
+      for (String field : FIELDS) {
+        Object value = parsed.get(field);
+        if ("confidence".equals(field)) {
+          draft.put(field, value instanceof Number n ? n.doubleValue() : 0.0);
+        } else {
+          draft.put(field, value == null ? "" : String.valueOf(value).trim());
+        }
+      }
+      return draft;
+    } catch (Exception e) {
+      return null;
+    }
+  }
+
+  private static List<String> people(Object raw) {
+    List<String> out = new ArrayList<>();
+    if (raw instanceof List<?> list) {
+      for (Object item : list) {
+        String name = str(item);
+        if (!name.isBlank()) out.add(name);
+      }
+    }
+    return out;
+  }
+
+  private static String str(Object value) {
+    return value == null ? "" : String.valueOf(value).trim();
+  }
+
+  private static ResponseEntity<Map<String, Object>> error(HttpStatus status, String message) {
+    return ResponseEntity.status(status).body(Map.of("error", message));
   }
 }
