@@ -66,7 +66,8 @@ whole family by default, school-first, and simple enough to open for
   creates one "Check what's finished at home" item per selected day
   (no duplicates) so the existing
   day-before + morning-of email/push reminders nudge the household.
-  Rows are simple (checkbox, name/qty, buyer small); tapping a row
+  Rows are simple (checkbox, name/qty, buyer small); bought items stay
+  collapsed under "Bought (n)" with a Clear bought button; tapping a row
   expands buyer chips + "🔎" best-price search links
   (Google Shopping, Walmart, Target, Amazon; quantity stripped from
   the title) opening in a new tab to compare price, delivery and pickup
