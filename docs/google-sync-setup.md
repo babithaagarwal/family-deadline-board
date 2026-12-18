@@ -5,7 +5,7 @@ returning `503 {"error":"Google sync not configured"}` — until the
 Google OAuth client below is created and its env vars are set on Render.
 One Google connect covers **both** Gmail and Calendar, read-only
 (`gmail.readonly` + `calendar.readonly`), or only the source(s) ticked
-in the app. Sync **auto-saves** deadlines that have a title and a valid
+in the app. Sync **auto-saves** dates and reminders that have a title and a valid
 date (duplicates already on the board are skipped) into an "Added ✓"
 list with Undo per item; anything missing a title or date stays as an
 Add/Dismiss confirm card.
@@ -27,7 +27,7 @@ Add/Dismiss confirm card.
 
 1. **APIs & Services → OAuth consent screen**.
 2. User type: **External** → Create.
-3. App name: `Family Deadline Board`. User support email:
+3. App name: `Family Board`. User support email:
    lr.babitha@gmail.com. Developer contact email: lr.babitha@gmail.com.
    Save and continue.
 4. Scopes: **Add or remove scopes** → add
@@ -73,7 +73,7 @@ Save Changes — Render redeploys automatically.
 2. Tap **Connect Gmail & Calendar** → approve the read-only consent as a
    test user. You return to the app with "Google connected ✓".
 3. Tap **Sync now**. Proposals appear from the last 7 days of
-   deadline-ish Gmail (school/deadline/due/appointment/coupon/bill/RSVP,
+   date-and-reminder Gmail (school/deadline/due/appointment/coupon/bill/RSVP,
    max 10) and the next 30 days of Calendar events (max 20).
 4. **Add** saves that one item to the board (reminder set day before +
    morning of). **Dismiss** drops the proposal. Nothing saves on its own.
@@ -88,6 +88,6 @@ Save Changes — Render redeploys automatically.
   reads Gmail/Calendar, runs each item through the same Gemini
   extraction as photo/paste, and returns
   `[{...extraction, source: "gmail"|"calendar"}]` unsaved.
-- Mail and events are read only to propose deadlines and are not stored.
+- Mail and events are read only to find dates and reminders and are not stored.
 - To disconnect: remove access at https://myaccount.google.com/permissions
   (a disconnect button in the app is future work).

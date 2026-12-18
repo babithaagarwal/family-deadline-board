@@ -8,7 +8,7 @@ until a custom domain is verified. Verified working for the owner
 on Dec 18, 2026.
 
 ## Fix: verify a custom sending domain in Resend
-1. Buy a domain (~$10-15/year), e.g. familydeadlineboard.com or a
+1. Buy a domain (~$10-15/year), e.g. yourfamilyboard.com or a
    shorter brand name. Bonus: point the app at it instead of vercel.app.
 2. Resend dashboard -> Domains -> Add domain.
 3. Add the DNS records Resend shows (SPF + DKIM TXT/CNAME records)
@@ -16,7 +16,7 @@ on Dec 18, 2026.
 4. Wait for Resend to show the domain as Verified (usually minutes).
 5. Render -> Web Service family-deadline-board-api -> Environment:
    set MAIL_FROM to an address on the domain, e.g.
-   Family Deadline Board <hello@yourdomain.com>
+   Family Board <hello@yourdomain.com>
    (RESEND_API_KEY is already set; do not commit it to git.)
 6. Save env vars; Render redeploys automatically.
 7. Test: create a test family with a NON-owner recovery email,
