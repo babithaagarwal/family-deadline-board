@@ -14,7 +14,7 @@ public class BoardItem {
   public String location;
   public String amount;
   public String actionNeeded;
-  public String assignedTo;
+  public String assignedTo; // comma-separated member names, or "Everyone"
   public boolean done;
   // Wrapper Boolean, not primitive: rows that predate these columns hold
   // NULL, and Hibernate cannot read NULL into a primitive boolean (500s).
