@@ -67,7 +67,7 @@ function PersonAvatar({ name, small }: { name: string; small?: boolean }) {
   );
 }
 
-const VOICE_EXAMPLES = '"Bhajan Saturday 6:30pm" · "Dentist Dec 22 12:20" · "Add milk"';
+const VOICE_EXAMPLES = '"Dentist tomorrow 3pm" · "Add milk"';
 
 // Clean inline SVG mic in a colored circle (no emoji).
 function MicIcon() {
@@ -1184,7 +1184,7 @@ export default function App() {
               </button>
               {voiceButton}
             </div>
-            <p className="note example-line">Try: "Bhajan Saturday 6:30pm" · "Add milk"</p>
+            <p className="note example-line">Try: "Dentist tomorrow 3pm" · "Add milk"</p>
             <div className="add-pills">
               <button className="add-pill" onClick={() => setScreen("add")}>✏️ Type it</button>
               <button className="add-pill" onClick={() => setScreen("shopping")}>🛒 Shopping{shoppingOpen > 0 ? ` (${shoppingOpen})` : ""}</button>
