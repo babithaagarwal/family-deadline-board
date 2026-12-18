@@ -100,6 +100,10 @@ interface BeforeInstallPromptEvent extends Event {
   userChoice: Promise<{ outcome: "accepted" | "dismissed" }>;
 }
 let deferredInstallPrompt: BeforeInstallPromptEvent | null = null;
+// Set once the user accepts Chrome's prompt (or appinstalled fires), so
+// the banner can switch to "Added ✓ … open from your Home Screen icon"
+// and stay that way across banner remounts in this browser session.
+let appAdded = false;
 const INSTALL_AVAILABLE_EVENT = "snapnudge-install-available";
 if (typeof window !== "undefined") {
   window.addEventListener("beforeinstallprompt", (e) => {
@@ -109,6 +113,7 @@ if (typeof window !== "undefined") {
   });
   window.addEventListener("appinstalled", () => {
     deferredInstallPrompt = null;
+    appAdded = true;
     window.dispatchEvent(new Event(INSTALL_AVAILABLE_EVENT));
   });
 }
@@ -122,10 +127,14 @@ function InstallBanner() {
   const standalone = window.matchMedia("(display-mode: standalone)").matches
     || (window.navigator as { standalone?: boolean }).standalone === true;
   const [canInstall, setCanInstall] = useState(() => deferredInstallPrompt !== null);
+  const [added, setAdded] = useState(appAdded);
   const [showSteps, setShowSteps] = useState(false);
   const [installing, setInstalling] = useState(false);
   useEffect(() => {
-    const sync = () => setCanInstall(deferredInstallPrompt !== null);
+    const sync = () => {
+      setCanInstall(deferredInstallPrompt !== null);
+      setAdded(appAdded);
+    };
     sync();
     window.addEventListener(INSTALL_AVAILABLE_EVENT, sync);
     return () => window.removeEventListener(INSTALL_AVAILABLE_EVENT, sync);
@@ -145,7 +154,12 @@ function InstallBanner() {
       // A captured prompt can only be used once.
       deferredInstallPrompt = null;
       setCanInstall(false);
-      if (choice.outcome !== "accepted") setShowSteps(true); // declined: manual steps
+      if (choice.outcome === "accepted") {
+        appAdded = true;
+        setAdded(true);
+      } else {
+        setShowSteps(true); // declined: manual steps
+      }
     } catch {
       deferredInstallPrompt = null;
       setCanInstall(false);
@@ -154,17 +168,31 @@ function InstallBanner() {
       setInstalling(false);
     }
   };
+  if (added) {
+    return (
+      <section className="install-banner" aria-label="SnapNudge added to your Home Screen">
+        <div className="install-banner-text">
+          <strong>Added ✓ Close this browser and open SnapNudge from your Home Screen icon</strong>
+        </div>
+      </section>
+    );
+  }
   return (
     <section className="install-banner" aria-label="Add SnapNudge to your Home Screen">
       <div className="install-banner-text">
         <strong>📲 Add SnapNudge to your Home Screen</strong>
         <span>Opens like an app and reminders can reach you.</span>
         {canInstall && !isIOS ? (
-          <button type="button" className="install-banner-action"
-            onClick={install} disabled={installing}>
-            {installing ? "Adding…"
-              : "Add to Home Screen"}
-          </button>
+          <>
+            <button type="button" className="install-banner-action"
+              onClick={install} disabled={installing}>
+              {installing ? "Adding…"
+                : "Add to Home Screen"}
+            </button>
+            {isAndroid && (
+              <span>{"Chrome will ask — tap Install, that's adding to Home Screen"}</span>
+            )}
+          </>
         ) : (
           <>
             <button type="button" className="install-banner-action"
@@ -177,12 +205,14 @@ function InstallBanner() {
                 <li>In Safari, tap <strong>Share</strong> (the box with an arrow).</li>
                 <li>Tap <strong>Add to Home Screen</strong>.</li>
                 <li>Tap <strong>Add</strong> — SnapNudge is now on your Home Screen.</li>
+                <li>Added ✓ Close this browser and open SnapNudge from your Home Screen icon</li>
               </ol>
             ) : isAndroid ? (
               <ol className="install-banner-steps">
                 <li>In Chrome, tap <strong>⋮</strong> (top right).</li>
                 <li>Tap <strong>Install app</strong> or <strong>Add to Home screen</strong>.</li>
                 <li>Tap <strong>Install</strong> / <strong>Add</strong> to finish.</li>
+                <li>Added ✓ Close this browser and open SnapNudge from your Home Screen icon</li>
               </ol>
             ) : (
               <ol className="install-banner-steps">
