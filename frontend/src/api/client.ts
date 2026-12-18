@@ -1,4 +1,4 @@
-// API client for the live Family Board backend.
+// API client for the live SnapNudge backend.
 // Render's free tier cold-starts (~30-60s), so requests get a generous
 // timeout and the UI shows a "Waking up the board…" state meanwhile.
 export const API_BASE =
@@ -37,7 +37,7 @@ export interface NewBoardItem {
   title: string;
   person: string;
   category: string;
-  date: string; // yyyy-mm-dd
+  date?: string; // yyyy-mm-dd; omitted for shopping items (no date)
   time?: string; // HH:mm (24h) for Jackson LocalTime
   location?: string;
   amount?: string;
@@ -129,7 +129,7 @@ export interface ExtractionDraft {
   title: string;
   person: string; // one of the people sent, or "" if unclear
   category: string;
-  date: string; // yyyy-mm-dd
+  date: string; // yyyy-mm-dd, or "" for shopping with no buy-by date
   time: string; // HH:mm 24h, or ""
   location: string;
   amount: string;
@@ -141,10 +141,11 @@ export interface ExtractionDraft {
 
 export function extractPhoto(
   imageBase64: string, mimeType: string, today: string, people: string[],
+  mode?: "shopping",
 ): Promise<ExtractionDraft> {
   return request<ExtractionDraft>("/extract/photo", {
     method: "POST",
-    body: JSON.stringify({ imageBase64, mimeType, today, people }),
+    body: JSON.stringify({ imageBase64, mimeType, today, people, mode }),
   });
 }
 
