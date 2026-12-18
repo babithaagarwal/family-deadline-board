@@ -83,6 +83,7 @@ function HowItWorks() {
           <strong>{title}</strong><span>{text}</span>
         </div>
       ))}
+      <p className="tiny-note">Photos are read by AI only to find the date.</p>
     </div>
   );
 }
@@ -1163,16 +1164,13 @@ export default function App() {
               {voiceButton}
             </div>
             <p className="note example-line">Try: "Bhajan Saturday 6:30pm" · "Add milk"</p>
-            <div className="add-links">
-              <button className="link" onClick={() => setScreen("add")}>Paste</button>
-              <span aria-hidden="true">·</span>
-              <button className="link" onClick={() => setScreen("shopping")}>🛒 Shopping{shoppingOpen > 0 ? ` (${shoppingOpen})` : ""}</button>
-              <span aria-hidden="true">·</span>
-              <button className="link" onClick={() => setScreen("automatic")}>Connect Gmail/Calendar</button>
+            <div className="add-pills">
+              <button className="add-pill" onClick={() => setScreen("add")}>Paste</button>
+              <button className="add-pill" onClick={() => setScreen("shopping")}>🛒 Shopping{shoppingOpen > 0 ? ` (${shoppingOpen})` : ""}</button>
+              <button className="add-pill" onClick={() => setScreen("automatic")}>Connect</button>
             </div>
             {voiceNote && <p className="note" role="status">{voiceNote}</p>}
             <input ref={fileRef} type="file" accept="image/*" hidden onChange={e => void onPhoto(e.target.files?.[0])} />
-            <p className="tiny-note">Photos are read by AI only to find the date.</p>
           </section>
 
           <nav className="chips" aria-label="Filter by person">

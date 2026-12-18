@@ -104,9 +104,11 @@ button.big-btn { padding: 14px 16px; font-size: 17px; font-weight: 700; border-r
 button.voice-btn { display: inline-flex; align-items: center; justify-content: center; gap: 10px; }
 .voice-title { display: flex; align-items: center; gap: 8px; }
 .voice-title .mic-icon { background: #2563eb; color: #fff; width: 30px; height: 30px; }
-.add-links { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 4px; color: #5b6478; }
-.add-links .link { padding: 4px 0; font-weight: 600; }
-.example-line { margin: 10px 0 2px; }
+.add-pills { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; margin-top: 12px; }
+button.add-pill { border-radius: 999px; padding: 10px 6px; font-size: 15px; font-weight: 600;
+  color: #2563eb; background: #fff; border: 1px solid #c9d2e8; white-space: nowrap; }
+.example-line { margin: 10px 0 0; }
+@media (max-width: 380px) { button.add-pill { font-size: 14px; padding: 9px 4px; } }
 .tiny-note { color: #8a93a8; font-size: 12px; margin: 8px 0 0; }
 .chips.compact { gap: 6px; margin: 8px 0; }
 .chips.compact .chip { padding: 6px 11px; font-size: 14px; }
