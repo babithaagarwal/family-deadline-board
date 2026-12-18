@@ -118,10 +118,15 @@ label.shop-buyer { font-size: 13px; gap: 4px; }
 label.shop-buyer select { padding: 9px; }
 
 /* Simple manual add: Title + Date + Time visible, rest collapsible.
-   Grid minmax(0,1fr) + min-width:0 stops iPhone date/time overlap. */
+   Date and Time stack full-width: iOS Safari date inputs ignore
+   grid shrinking and overlap a side-by-side Time field. */
 .form .row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .form label { min-width: 0; }
 .form input, .form select { min-width: 0; width: 100%; box-sizing: border-box; }
+.form input[type="date"], .form input[type="time"] {
+  -webkit-appearance: none; appearance: none;
+  width: 100%; box-sizing: border-box; text-align: left;
+}
 .form-details { margin-top: 2px; background: #fff; border: 1px solid #e2e6ea;
   border-radius: 12px; padding: 12px 14px; }
 .form-details summary { font-weight: 700; cursor: pointer; color: #14708c; }

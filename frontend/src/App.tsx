@@ -1055,10 +1055,8 @@ export default function App() {
     <div className="form">
       {draft.imageUrl && <img className="preview" src={draft.imageUrl} alt="Uploaded notice" />}
       <label>Title<input value={draft.title} onChange={e => setDraft({ ...draft, title: e.target.value })} placeholder="e.g. Half-day dismissal" /></label>
-      <div className="row">
-        <label>Date<input type="date" value={draft.date} onChange={e => setDraft({ ...draft, date: e.target.value })} /></label>
-        <label>Time<input value={draft.time} onChange={e => setDraft({ ...draft, time: e.target.value })} placeholder="12:15pm" /></label>
-      </div>
+      <label>Date<input type="date" value={draft.date} onChange={e => setDraft({ ...draft, date: e.target.value })} /></label>
+      <label>Time<input value={draft.time} onChange={e => setDraft({ ...draft, time: e.target.value })} placeholder="12:15pm" /></label>
       <details className="form-details">
         <summary>More details (optional)</summary>
         <div className="form form-details-body">
