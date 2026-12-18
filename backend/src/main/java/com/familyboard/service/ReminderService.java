@@ -46,14 +46,14 @@ public class ReminderService {
     for (BoardItem item : items.findByDoneFalseAndDateBetween(today, tomorrow)) {
       boolean dueTomorrow = tomorrow.equals(item.date);
       boolean dueToday = today.equals(item.date);
-      if (dueTomorrow && !item.reminderDayBeforeSent) {
+      if (dueTomorrow && !Boolean.TRUE.equals(item.reminderDayBeforeSent)) {
         if (send(item, familyCache, "Tomorrow")) {
-          item.reminderDayBeforeSent = true;
+          item.reminderDayBeforeSent = Boolean.TRUE;
           items.save(item);
         }
-      } else if (dueToday && !item.reminderMorningSent && hour >= 7) {
+      } else if (dueToday && !Boolean.TRUE.equals(item.reminderMorningSent) && hour >= 7) {
         if (send(item, familyCache, "Today")) {
-          item.reminderMorningSent = true;
+          item.reminderMorningSent = Boolean.TRUE;
           items.save(item);
         }
       }
