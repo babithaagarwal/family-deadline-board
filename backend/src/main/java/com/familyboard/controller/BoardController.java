@@ -83,7 +83,7 @@ public class BoardController {
     if (!renames.isEmpty() || !removed.isEmpty()) {
       for (BoardItem item : items.findByFamilyIdOrderByDateAscTimeAsc(familyId)) {
         String person = remap(item.person, renames, removed);
-        String assigned = remap(item.assignedTo, renames, removed);
+        String assigned = remapAssignees(item.assignedTo, renames, removed);
         if (!Objects.equals(person, item.person)
             || !Objects.equals(assigned, item.assignedTo)) {
           item.person = person; item.assignedTo = assigned;
@@ -106,6 +106,29 @@ public class BoardController {
     fam.applyMembers(next);
     return ResponseEntity.ok(families.save(fam));
   }
+  // assignedTo is a comma-separated member list ("Everyone" exclusive);
+  // single-name values from older items parse as a one-person list.
+  static String normalizeAssignees(String raw){
+    LinkedHashSet<String> names = new LinkedHashSet<>();
+    if (raw != null) for (String part : raw.split(",")) {
+      String name = part.trim().replaceAll("\\s+", " ");
+      if (name.equalsIgnoreCase("Everyone")) return "Everyone";
+      if (!name.isBlank()) names.add(name.length() > 40 ? name.substring(0, 40).trim() : name);
+      if (names.size() >= 12) break;
+    }
+    return names.isEmpty() ? "Everyone" : String.join(",", names);
+  }
+  private static String remapAssignees(String raw, Map<String,String> renames, Set<String> removed){
+    if (raw == null || raw.isBlank()) return raw;
+    LinkedHashSet<String> names = new LinkedHashSet<>();
+    for (String part : raw.split(",")) {
+      String name = part.trim();
+      if (name.isBlank() || name.equals("Everyone")) continue;
+      if (renames.containsKey(name)) names.add(renames.get(name));
+      else if (!removed.contains(name)) names.add(name);
+    }
+    return names.isEmpty() ? "Everyone" : String.join(",", names);
+  }
   private static String remap(String name, Map<String,String> renames, Set<String> removed){
     if (name == null || name.isBlank() || name.equals("Everyone")) return name;
     if (renames.containsKey(name)) return renames.get(name);
@@ -125,7 +148,9 @@ public class BoardController {
     }
     LinkedHashSet<String> seen = new LinkedHashSet<>();
     for (BoardItem item : items.findByFamilyIdOrderByDateAscTimeAsc(fam.id)) {
-      addName(seen, item.person); addName(seen, item.assignedTo);
+      addName(seen, item.person);
+      if (item.assignedTo != null)
+        for (String name : item.assignedTo.split(",")) addName(seen, name);
     }
     for (MemberPhoto photo : photos.findByFamilyId(fam.id)) addName(seen, photo.person);
     List<String> derived = new ArrayList<>();
@@ -147,7 +172,7 @@ public class BoardController {
     if (raw instanceof List<?> list) {
       for (Object entry : list) {
         if (entry == null) continue;
-        String name = String.valueOf(entry).trim().replaceAll("\\s+", " ");
+        String name = String.valueOf(entry).replace(",", " ").trim().replaceAll("\\s+", " ");
         if (name.isBlank() || name.equalsIgnoreCase("Everyone")) continue;
         if (name.length() > 40) name = name.substring(0, 40).trim();
         if (seen.add(name.toLowerCase(Locale.ROOT))) out.add(name);
@@ -170,10 +195,11 @@ public class BoardController {
     return items.findByFamilyIdOrderByDateAscTimeAsc(familyId);
   }
   @PostMapping("/families/{familyId}/items") public BoardItem add(@PathVariable UUID familyId,@RequestBody BoardItem item){
-    item.familyId=familyId; return items.save(item);
+    item.familyId=familyId; item.assignedTo=normalizeAssignees(item.assignedTo);
+    return items.save(item);
   }
   @PatchMapping("/items/{id}/assign") public BoardItem assign(@PathVariable UUID id,@RequestBody Map<String,String> body){
-    BoardItem item=items.findById(id).orElseThrow(); item.assignedTo=body.get("assignedTo"); return items.save(item);
+    BoardItem item=items.findById(id).orElseThrow(); item.assignedTo=normalizeAssignees(body.get("assignedTo")); return items.save(item);
   }
   @PatchMapping("/items/{id}/done") public BoardItem done(@PathVariable UUID id){
     BoardItem item=items.findById(id).orElseThrow(); item.done=!item.done; return items.save(item);
