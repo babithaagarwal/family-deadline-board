@@ -1,6 +1,6 @@
-# Family Deadline Board
+# Family Board
 
-A family-shared deadline board. Screenshot or photo a school notice, bill,
+A family-shared board for dates and reminders. Screenshot or photo a school notice, bill,
 appointment, invite, or coupon — confident reads land on one
 shared board sorted by person — with owners and reminders both parents can see.
 
@@ -9,7 +9,7 @@ shared board sorted by person — with owners and reminders both parents can see
 
 ## Why
 
-Families miss deadlines that arrive as screenshots, school notices, emails,
+Families miss dates that arrive as screenshots, school notices, emails,
 and coupons. General AI assistants are personal; this board is shared by the
 whole family by default, school-first, and simple enough to open for
 10 seconds: Today / This week, sorted by person, no chat.
@@ -19,7 +19,7 @@ whole family by default, school-first, and simple enough to open for
 1. One person creates a family board and gets a family code.
 2. Family members open the link and log in with that code — same board,
    assignments sync across phones.
-3. Add a deadline by screenshot/photo, pasted text, or manual entry.
+3. Add an item by screenshot/photo, pasted text, or manual entry.
 4. Confident AI reads (confidence ≥ 0.85 with a title and date — invites
    especially) auto-save straight to the board with an Undo toast.
    Anything less certain goes to a confirm screen with source text and
@@ -43,7 +43,7 @@ whole family by default, school-first, and simple enough to open for
 - Family screen: members, counts, invite/login code with copy button
 - Automatic sync screen: Gmail-only, Calendar-only, or both (toggles,
   both on by default; connect requests only the ticked read-only
-  scopes); Sync now auto-saves deadlines from the ticked sources
+  scopes); Sync now auto-saves dates and reminders from the ticked sources
   (Calendar: next 30 days of events) that
   have a title + valid date (duplicates already on the board skipped,
   "Added ✓" list with Undo per item); items missing a title or date
@@ -107,7 +107,7 @@ The frontend talks to the live API by default; override with
 | POST | `/api/extract/text` | AI extraction draft from pasted text (Gemini) |
 | GET | `/api/google/connect?familyId=&sources=gmail,calendar` | Start Google OAuth (only the listed sources, read-only) |
 | GET | `/api/google/callback` | OAuth callback; stores refresh token + granted sources server-side |
-| POST | `/api/families/{familyId}/google/sync` | Deadlines from selected sources (`{sources:[...]}`, default granted; frontend auto-saves title+date items, deduped, with Undo) |
+| POST | `/api/families/{familyId}/google/sync` | Dates and reminders from selected sources (`{sources:[...]}`, default granted; frontend auto-saves title+date items, deduped, with Undo) |
 | GET | `/api/push/public-key` | VAPID public key for PushManager.subscribe (auto-generated + persisted in DB when env unset) |
 | POST | `/api/push/subscribe` | Save a device push subscription for a family (upsert by endpoint) |
 | POST | `/api/push/unsubscribe` | Remove a device push subscription by endpoint |
@@ -116,7 +116,7 @@ The frontend talks to the live API by default; override with
 
 - Kids: first names/nicknames only, no birthdates in v1.
 - No ads, no selling data.
-- Source images are sent to Google Gemini only to extract the deadline;
+- Source images are sent to Google Gemini only to extract the date and reminder;
   this is disclosed in the app at the upload button. Images are not stored.
 - Gmail/Calendar sync is read-only and per-source: families tick
   Gmail only, Calendar only, or both, and only those scopes
