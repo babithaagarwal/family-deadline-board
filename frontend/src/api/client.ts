@@ -1,14 +1,104 @@
-const BASE = import.meta.env.VITE_API_BASE ?? "http://localhost:8080/api";
-export async function listItems(familyId: string) {
-  const r = await fetch(`${BASE}/families/${familyId}/items`); return r.json();
+// API client for the live Family Deadline Board backend.
+// Render's free tier cold-starts (~30-60s), so requests get a generous
+// timeout and the UI shows a "Waking up the board…" state meanwhile.
+export const API_BASE =
+  (import.meta.env.VITE_API_BASE as string | undefined)?.replace(/\/$/, "") ??
+  "https://family-deadline-board-api.onrender.com/api";
+
+export interface ApiFamily {
+  id: string;
+  name?: string | null;
+  inviteCode: string;
 }
-export async function addItem(familyId: string, item: unknown) {
-  const r = await fetch(`${BASE}/families/${familyId}/items`, {
-    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(item) });
-  return r.json();
+
+// Backend BoardItem as serialized by Jackson. LocalDate/LocalTime may arrive
+// as ISO strings ("2026-12-18", "12:15:00") or arrays ([2026,12,18], [12,15])
+// depending on Jackson config, so both shapes are declared here and
+// normalized in App.tsx.
+export interface ApiBoardItem {
+  id: string;
+  familyId?: string;
+  title: string;
+  person?: string | null;
+  category?: string | null;
+  date?: string | number[] | null;
+  time?: string | number[] | null;
+  location?: string | null;
+  amount?: string | null;
+  actionNeeded?: string | null;
+  assignedTo?: string | null;
+  done?: boolean;
+  sourceText?: string | null;
+  confidence?: number | null;
 }
-export async function assignItem(id: string, assignedTo: string) {
-  const r = await fetch(`${BASE}/items/${id}/assign`, {
-    method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ assignedTo }) });
-  return r.json();
+
+export interface NewBoardItem {
+  title: string;
+  person: string;
+  category: string;
+  date: string; // yyyy-mm-dd
+  time?: string; // HH:mm (24h) for Jackson LocalTime
+  location?: string;
+  amount?: string;
+  actionNeeded?: string;
+  assignedTo?: string;
+  done: boolean;
+  sourceText?: string;
+}
+
+const TIMEOUT_MS = 90_000; // covers Render free-tier cold start
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+  try {
+    const res = await fetch(`${API_BASE}${path}`, {
+      ...init,
+      signal: controller.signal,
+      headers: { "Content-Type": "application/json", ...(init?.headers ?? {}) },
+    });
+    if (!res.ok) throw new Error(`API ${res.status} on ${path}`);
+    if (res.status === 204) return undefined as T;
+    const text = await res.text();
+    return (text ? JSON.parse(text) : undefined) as T;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export function createFamily(name: string): Promise<ApiFamily> {
+  return request<ApiFamily>("/families", {
+    method: "POST",
+    body: JSON.stringify({ name }),
+  });
+}
+
+export function joinFamily(code: string): Promise<ApiFamily> {
+  return request<ApiFamily>(`/families/join/${encodeURIComponent(code.trim().toUpperCase())}`);
+}
+
+export function listItems(familyId: string): Promise<ApiBoardItem[]> {
+  return request<ApiBoardItem[]>(`/families/${familyId}/items`);
+}
+
+export function addItem(familyId: string, item: NewBoardItem): Promise<ApiBoardItem> {
+  return request<ApiBoardItem>(`/families/${familyId}/items`, {
+    method: "POST",
+    body: JSON.stringify(item),
+  });
+}
+
+export function assignItem(id: string, assignedTo: string): Promise<ApiBoardItem> {
+  return request<ApiBoardItem>(`/items/${id}/assign`, {
+    method: "PATCH",
+    body: JSON.stringify({ assignedTo }),
+  });
+}
+
+export function toggleDoneItem(id: string): Promise<ApiBoardItem> {
+  return request<ApiBoardItem>(`/items/${id}/done`, { method: "PATCH" });
+}
+
+export function deleteItem(id: string): Promise<void> {
+  return request<void>(`/items/${id}`, { method: "DELETE" });
 }
