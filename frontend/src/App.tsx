@@ -89,11 +89,34 @@ function MicIcon({ pulsing = false }: { pulsing?: boolean }) {
 
 const INSTALL_BANNER_DISMISSED_KEY = "snapnudge-install-banner-dismissed-v2";
 
+// Chrome/Android fires beforeinstallprompt once the PWA is installable;
+// capture it at module load (it can fire before the banner mounts, and
+// the banner remounts between start screen and board) so the banner's
+// Install button can trigger the real one-tap install prompt. Apple
+// blocks direct install on iOS, so there the button expands the
+// Share → Add to Home Screen steps instead.
+interface BeforeInstallPromptEvent extends Event {
+  prompt: () => Promise<void>;
+  userChoice: Promise<{ outcome: "accepted" | "dismissed" }>;
+}
+let deferredInstallPrompt: BeforeInstallPromptEvent | null = null;
+const INSTALL_AVAILABLE_EVENT = "snapnudge-install-available";
+if (typeof window !== "undefined") {
+  window.addEventListener("beforeinstallprompt", (e) => {
+    e.preventDefault();
+    deferredInstallPrompt = e as BeforeInstallPromptEvent;
+    window.dispatchEvent(new Event(INSTALL_AVAILABLE_EVENT));
+  });
+  window.addEventListener("appinstalled", () => {
+    deferredInstallPrompt = null;
+    window.dispatchEvent(new Event(INSTALL_AVAILABLE_EVENT));
+  });
+}
+
 // "Add to Home Screen" banner: shown as soon as the app opens (start
 // screen and board) until dismissed; hidden only when truly installed
 // (standalone display mode / iOS navigator.standalone). In-app browsers
-// can report minimal-ui, so that must NOT hide it. Steps match the
-// visitor's platform.
+// can report minimal-ui, so that must NOT hide it.
 function InstallBanner() {
   const [visible, setVisible] = useState(() => {
     try {
@@ -103,6 +126,15 @@ function InstallBanner() {
       || (window.navigator as { standalone?: boolean }).standalone === true;
     return !standalone;
   });
+  const [canInstall, setCanInstall] = useState(() => deferredInstallPrompt !== null);
+  const [showSteps, setShowSteps] = useState(false);
+  const [installing, setInstalling] = useState(false);
+  useEffect(() => {
+    const sync = () => setCanInstall(deferredInstallPrompt !== null);
+    sync();
+    window.addEventListener(INSTALL_AVAILABLE_EVENT, sync);
+    return () => window.removeEventListener(INSTALL_AVAILABLE_EVENT, sync);
+  }, []);
   if (!visible) return null;
   const ua = window.navigator.userAgent;
   const isIOS = /iphone|ipad|ipod/i.test(ua)
@@ -112,16 +144,62 @@ function InstallBanner() {
     try { localStorage.setItem(INSTALL_BANNER_DISMISSED_KEY, "1"); } catch { /* ignore */ }
     setVisible(false);
   };
+  const install = async () => {
+    const promptEvent = deferredInstallPrompt;
+    if (!promptEvent || installing) return;
+    setInstalling(true);
+    try {
+      await promptEvent.prompt();
+      const choice = await promptEvent.userChoice;
+      // A captured prompt can only be used once.
+      deferredInstallPrompt = null;
+      setCanInstall(false);
+      if (choice.outcome === "accepted") setVisible(false);
+      else setShowSteps(true); // declined: fall back to manual steps
+    } catch {
+      deferredInstallPrompt = null;
+      setCanInstall(false);
+      setShowSteps(true);
+    } finally {
+      setInstalling(false);
+    }
+  };
   return (
     <section className="install-banner" aria-label="Add SnapNudge to your Home Screen">
       <div className="install-banner-text">
         <strong>📲 Add SnapNudge to your Home Screen</strong>
-        {isIOS ? (
-          <span>In Safari, tap <strong>Share</strong> (the box with an arrow), then <strong>Add to Home Screen</strong>. Opens like an app and reminders can reach you.</span>
-        ) : isAndroid ? (
-          <span>In Chrome, tap <strong>⋮</strong> (top right), then <strong>Install app</strong> or <strong>Add to Home screen</strong>. Opens like an app and reminders can reach you.</span>
+        <span>Opens like an app and reminders can reach you.</span>
+        {canInstall && !isIOS ? (
+          <button type="button" className="install-banner-action"
+            onClick={install} disabled={installing}>
+            {installing ? "Installing…" : "Install SnapNudge"}
+          </button>
         ) : (
-          <span>On iPhone Safari: <strong>Share → Add to Home Screen</strong>. On Android Chrome: <strong>⋮ → Install app / Add to Home screen</strong>.</span>
+          <>
+            <button type="button" className="install-banner-action"
+              aria-expanded={showSteps}
+              onClick={() => setShowSteps((s) => !s)}>
+              {showSteps ? "Hide steps" : "Show me how"}
+            </button>
+            {showSteps && (isIOS ? (
+              <ol className="install-banner-steps">
+                <li>In Safari, tap <strong>Share</strong> (the box with an arrow).</li>
+                <li>Tap <strong>Add to Home Screen</strong>.</li>
+                <li>Tap <strong>Add</strong> — SnapNudge is now on your Home Screen.</li>
+              </ol>
+            ) : isAndroid ? (
+              <ol className="install-banner-steps">
+                <li>In Chrome, tap <strong>⋮</strong> (top right).</li>
+                <li>Tap <strong>Install app</strong> or <strong>Add to Home screen</strong>.</li>
+                <li>Tap <strong>Install</strong> / <strong>Add</strong> to finish.</li>
+              </ol>
+            ) : (
+              <ol className="install-banner-steps">
+                <li>iPhone Safari: <strong>Share → Add to Home Screen → Add</strong>.</li>
+                <li>Android Chrome: <strong>⋮ → Install app / Add to Home screen</strong>.</li>
+              </ol>
+            ))}
+          </>
         )}
       </div>
       <button type="button" className="install-banner-close" aria-label="Dismiss"
