@@ -1,7 +1,7 @@
 # Family Deadline Board
 
 A family-shared deadline board. Screenshot or photo a school notice, bill,
-appointment, or coupon, confirm the extracted deadline, and it lands on one
+appointment, invite, or coupon — confident reads land on one
 shared board sorted by person — with owners and reminders both parents can see.
 
 **Live app:** https://family-deadline-board.vercel.app/
@@ -20,9 +20,13 @@ whole family by default, school-first, and simple enough to open for
 2. Family members open the link and log in with that code — same board,
    assignments sync across phones.
 3. Add a deadline by screenshot/photo, pasted text, or manual entry.
-4. Confirm screen shows the source and editable fields. Nothing saves
-   until you tap Save — wrong deadlines destroy trust.
-5. Assign an owner. Reminders default to day-before + morning-of.
+4. Confident AI reads (confidence ≥ 0.85 with a title and date — invites
+   especially) auto-save straight to the board with an Undo toast.
+   Anything less certain goes to a confirm screen with source text and
+   editable fields, and saves only when you tap Save.
+5. Invites/events naming no family member belong to **Everyone** (never
+   guessed onto a child) and use the `event` category.
+6. Assign an owner. Reminders default to day-before + morning-of.
 
 > Keep your family code safe: in v1 the code is the login. Add a recovery
 > email when creating the board and a forgotten code can be emailed back
@@ -33,7 +37,8 @@ whole family by default, school-first, and simple enough to open for
 - Board: Today / This week / Later, per-person filter chips, needs-owner badges
 - Add: photo/screenshot upload with AI extraction (Gemini) + preview,
   paste-text AI extraction, manual add; heuristic/manual fallback if AI is down
-- Confirm-before-save with source text
+- Auto-save for confident extractions (≥0.85, title+date) with Undo;
+  confirm-before-save with source text for everything else
 - Item detail: assign owner, mark done, delete
 - Family screen: members, counts, invite/login code with copy button
 - Automatic sync screen: Connect Gmail / Google Calendar options
@@ -100,7 +105,7 @@ The frontend talks to the live API by default; override with
 
 ## Roadmap
 
-- [x] Real AI photo extraction (Google Gemini `gemini-2.5-flash`, server-side; backend needs `GEMINI_API_KEY`. Photo + pasted text, confirm-before-save, manual fallback if AI is unavailable)
+- [x] Real AI photo extraction (Google Gemini `gemini-2.5-flash`, server-side; backend needs `GEMINI_API_KEY`. Photo + pasted text, auto-save when confident with Undo, confirm otherwise, manual fallback if AI is unavailable)
 - [x] Email recovery for forgotten family codes (code emailed via Resend; backend needs `RESEND_API_KEY`, optional `MAIL_FROM` with a verified sender domain). Email login still planned.
 - [ ] Live Gmail + Google Calendar sync (propose, never auto-save)
 - [x] Email reminders (day before + morning of, emailed via Resend to the family recovery address; hourly scheduled job, each reminder sent once)
