@@ -366,7 +366,8 @@ const FAMILY_NAME_KEY = "family-deadline-board-family-name";
 function iso(offsetDays: number): string {
   const d = new Date();
   d.setDate(d.getDate() + offsetDays);
-  return d.toISOString().slice(0, 10);
+  // Local date (not UTC) so the weekday the user picked is the date saved.
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
 
@@ -695,7 +696,7 @@ export default function App() {
   const [shopName, setShopName] = useState("");
   const [shopQty, setShopQty] = useState("");
   const [shopBuyer, setShopBuyer] = useState<string>("Everyone");
-  const [checkDay, setCheckDay] = useState(6); // Saturday default
+  const [checkDays, setCheckDays] = useState<number[]>([6]); // Saturday default, multi-select
   const [checkTime, setCheckTime] = useState("10:00");
   const [priceCheckId, setPriceCheckId] = useState<string>("");
   const [listening, setListening] = useState(false);
@@ -1144,7 +1145,7 @@ export default function App() {
   async function saveDraft(toSave: Draft = draft, auto = false) {
     if (!toSave.title.trim()) { setToast("Give it a title first"); return; }
     const localItem: BoardItem = {
-      id: `item-${Date.now()}`, title: toSave.title.trim(), person: toSave.person,
+      id: `item-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, title: toSave.title.trim(), person: toSave.person,
       category: toSave.category, date: toSave.date, time: toSave.time || undefined,
       location: toSave.location || undefined, amount: toSave.amount || undefined,
       actionNeeded: toSave.actionNeeded || undefined, assignedTo: toSave.assignedTo || "Everyone",
@@ -1366,32 +1367,53 @@ export default function App() {
     }, true);
   }
 
-  // Nudge to check what's finished: a dated shopping item on the
-  // chosen day/time, so existing day-before + morning-of email/push
-  // reminders fire. Duplicate-safe for the same day/time.
+  // Nudge to check what's finished: one dated shopping item per
+  // selected day at the chosen time, so existing day-before +
+  // morning-of email/push reminders fire. Duplicate-safe per day/time.
   const CHECK_DAYS: [number, string][] = [[1, "Mon"], [2, "Tue"], [3, "Wed"], [4, "Thu"], [5, "Fri"], [6, "Sat"], [0, "Sun"]];
   const CHECK_TIMES: [string, string][] = [["08:00", "8am"], ["09:00", "9am"], ["10:00", "10am"], ["18:00", "6pm"]];
-  const checkDayLabel = CHECK_DAYS.find(([d]) => d === checkDay)?.[1] ?? "Sat";
+  const selectedCheckDays = CHECK_DAYS.filter(([d]) => checkDays.includes(d));
+  const checkDaysLabel = selectedCheckDays.map(([, label]) => label).join(", ");
   const checkTimeLabel = CHECK_TIMES.find(([t]) => t === checkTime)?.[1] ?? "10am";
 
+  function toggleCheckDay(day: number) {
+    setCheckDays(prev => prev.includes(day) ? prev.filter(d => d !== day) : [...prev, day]);
+  }
+
   async function addWeeklyCheck() {
-    const now = new Date();
-    let offset = (checkDay - now.getDay() + 7) % 7;
-    const [h, m] = checkTime.split(":").map(Number);
-    if (offset === 0 && (now.getHours() > h || (now.getHours() === h && now.getMinutes() >= m))) offset = 7;
-    const date = iso(offset);
-    const existing = items.find(i => i.category === "shopping" && !i.done
-      && i.title === "Check what's finished at home" && i.date === date && i.time === checkTime);
-    if (existing) {
-      setToast(`Already set ✓ ${prettyDate(existing.date)} ${checkTimeLabel}`);
+    if (selectedCheckDays.length === 0) {
+      setToast("Pick at least one day");
       return;
     }
-    await saveDraft({
-      ...emptyDraft(), title: "Check what's finished at home",
-      person: "Everyone", category: "shopping", date,
-      time: checkTime, actionNeeded: "Check what's finished — add it to the shopping list",
-      assignedTo: "Everyone", sourceText: "Shopping check reminder",
-    }, true);
+    const now = new Date();
+    const [h, m] = checkTime.split(":").map(Number);
+    const plannedDates = new Set<string>();
+    let added = 0;
+    let skipped = 0;
+    for (const [day] of selectedCheckDays) {
+      let offset = (day - now.getDay() + 7) % 7;
+      if (offset === 0 && (now.getHours() > h || (now.getHours() === h && now.getMinutes() >= m))) offset = 7;
+      const date = iso(offset);
+      const existing = plannedDates.has(date) || items.some(i => i.category === "shopping" && !i.done
+        && i.title === "Check what's finished at home" && i.date === date && i.time === checkTime);
+      if (existing) { skipped += 1; continue; }
+      plannedDates.add(date);
+      await saveDraft({
+        ...emptyDraft(), title: "Check what's finished at home",
+        person: "Everyone", category: "shopping", date,
+        time: checkTime, actionNeeded: "Check what's finished — add it to the shopping list",
+        assignedTo: "Everyone", sourceText: "Shopping check reminder",
+      }, true);
+      added += 1;
+    }
+    if (added > 1) setUndoItemId(""); // Undo would only remove the last one
+    if (added === 0) {
+      setToast(`Already set ✓ ${checkDaysLabel} ${checkTimeLabel}`);
+    } else if (skipped > 0) {
+      setToast(`Added ✓ ${added} reminder${added === 1 ? "" : "s"} — ${checkDaysLabel} ${checkTimeLabel} (${skipped} already set)`);
+    } else {
+      setToast(`Added ✓ ${checkDaysLabel} ${checkTimeLabel} — check what's finished`);
+    }
   }
 
   function speak(text: string) {
@@ -1927,20 +1949,26 @@ export default function App() {
 
           <div className="connect-card">
             <strong>🔔 Remind me to check what's finished</strong>
-            <div className="chips compact" aria-label="Reminder day">
+            <p className="tiny-note">Tap one or more days</p>
+            <div className="chips compact" aria-label="Reminder days">
               {CHECK_DAYS.map(([day, label]) => (
-                <button key={label} className={checkDay === day ? "chip active" : "chip"}
-                  onClick={() => setCheckDay(day)}>{label}</button>
+                <button key={label} aria-pressed={checkDays.includes(day)}
+                  className={checkDays.includes(day) ? "chip active" : "chip"}
+                  onClick={() => toggleCheckDay(day)}>{label}</button>
               ))}
             </div>
             <div className="chips compact" aria-label="Reminder time">
               {CHECK_TIMES.map(([time, label]) => (
-                <button key={time} className={checkTime === time ? "chip active" : "chip"}
+                <button key={time} aria-pressed={checkTime === time}
+                  className={checkTime === time ? "chip active" : "chip"}
                   onClick={() => setCheckTime(time)}>{label}</button>
               ))}
             </div>
-            <button className="primary" onClick={() => void addWeeklyCheck()}>
-              Remind me — {checkDayLabel}s {checkTimeLabel}
+            <button className="primary" disabled={checkDays.length === 0}
+              onClick={() => void addWeeklyCheck()}>
+              {checkDays.length === 0
+                ? "Pick at least one day"
+                : `Remind me — ${checkDaysLabel} ${checkTimeLabel}`}
             </button>
           </div>
 
