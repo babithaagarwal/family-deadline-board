@@ -6,4 +6,5 @@ public class Family {
   @Id public UUID id = UUID.randomUUID();
   public String name;
   @Column(unique=true) public String inviteCode;
+  public String recoveryEmail;
 }
