@@ -9,11 +9,12 @@ import java.time.*;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
 
-// Hourly email reminders: day-before and morning-of, each sent once.
-// Email goes to the family's recovery address via Resend (v1 channel;
-// push notifications need VAPID/service worker and come later).
-// Families without a recovery email are skipped. An item is only marked
-// sent after Resend accepts the email, so failures retry next hour.
+// Hourly reminders: day-before and morning-of, each sent once.
+// Email goes to the family's recovery address via Resend, and web
+// push goes to every subscribed phone/browser on the board (VAPID,
+// auto-generated + persisted when env vars are unset). An item is only
+// marked sent after at least one channel accepts, so failures retry
+// next hour.
 @Service
 public class ReminderService {
   private static final Logger log = LoggerFactory.getLogger(ReminderService.class);
@@ -23,14 +24,16 @@ public class ReminderService {
   private final BoardItemRepository items;
   private final FamilyRepository families;
   private final RecoveryMailService mail;
+  private final PushNotificationService push;
   private final ZoneId zone;
 
   public ReminderService(BoardItemRepository items, FamilyRepository families,
-      RecoveryMailService mail,
+      RecoveryMailService mail, PushNotificationService push,
       @Value("${REMINDER_TIMEZONE:America/Chicago}") String timezone) {
     this.items = items;
     this.families = families;
     this.mail = mail;
+    this.push = push;
     ZoneId z;
     try { z = ZoneId.of(timezone); }
     catch (Exception e) { log.warn("Bad REMINDER_TIMEZONE {}, using America/Chicago", timezone); z = ZoneId.of("America/Chicago"); }
@@ -62,8 +65,8 @@ public class ReminderService {
 
   private boolean send(BoardItem item, Map<UUID, Optional<Family>> cache, String when) {
     Optional<Family> fam = cache.computeIfAbsent(item.familyId, families::findById);
-    if (fam.isEmpty() || fam.get().recoveryEmail == null || fam.get().recoveryEmail.isBlank()) {
-      log.debug("Skipping {} reminder for item {}: no recovery email", when, item.id);
+    if (fam.isEmpty()) {
+      log.debug("Skipping {} reminder for item {}: unknown family", when, item.id);
       return false;
     }
     String person = item.person == null || item.person.isBlank() ? "" : " (" + item.person + ")";
@@ -80,8 +83,14 @@ public class ReminderService {
     if (item.actionNeeded != null && !item.actionNeeded.isBlank())
       text.append("Action: ").append(item.actionNeeded).append("\n");
     text.append("\nOpen your board: https://family-deadline-board.vercel.app/");
-    boolean ok = mail.sendEmail(fam.get().recoveryEmail, subject, text.toString());
-    if (ok) log.info("{} reminder sent for item {} to family {}", when, item.id, item.familyId);
+    boolean emailOk = fam.get().recoveryEmail != null && !fam.get().recoveryEmail.isBlank()
+        && mail.sendEmail(fam.get().recoveryEmail, subject, text.toString());
+    int pushSent = push.sendToFamily(item.familyId, subject,
+        when + ": " + item.title + person + " — " + whenText,
+        "https://family-deadline-board.vercel.app/");
+    boolean ok = emailOk || pushSent > 0;
+    if (ok) log.info("{} reminder sent for item {} to family {} (email={}, pushDevices={})",
+        when, item.id, item.familyId, emailOk, pushSent);
     return ok;
   }
 }
