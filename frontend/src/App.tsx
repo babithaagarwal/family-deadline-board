@@ -87,6 +87,48 @@ function MicIcon({ pulsing = false }: { pulsing?: boolean }) {
   );
 }
 
+const INSTALL_BANNER_DISMISSED_KEY = "snapnudge-install-banner-dismissed";
+
+// "Add to Home Screen" banner: shown as soon as the app opens (start
+// screen and board) until dismissed; hidden when already installed
+// (standalone display mode). Steps match the visitor's platform.
+function InstallBanner() {
+  const [visible, setVisible] = useState(() => {
+    try {
+      if (localStorage.getItem(INSTALL_BANNER_DISMISSED_KEY)) return false;
+    } catch { /* private mode: still show */ }
+    const standalone = window.matchMedia("(display-mode: standalone)").matches
+      || window.matchMedia("(display-mode: minimal-ui)").matches
+      || (window.navigator as { standalone?: boolean }).standalone === true;
+    return !standalone;
+  });
+  if (!visible) return null;
+  const ua = window.navigator.userAgent;
+  const isIOS = /iphone|ipad|ipod/i.test(ua)
+    || (/macintosh/i.test(ua) && window.navigator.maxTouchPoints > 1);
+  const isAndroid = /android/i.test(ua);
+  const dismiss = () => {
+    try { localStorage.setItem(INSTALL_BANNER_DISMISSED_KEY, "1"); } catch { /* ignore */ }
+    setVisible(false);
+  };
+  return (
+    <section className="install-banner" aria-label="Add SnapNudge to your Home Screen">
+      <div className="install-banner-text">
+        <strong>📲 Add SnapNudge to your Home Screen</strong>
+        {isIOS ? (
+          <span>In Safari, tap <strong>Share</strong> (the box with an arrow), then <strong>Add to Home Screen</strong>. Opens like an app and reminders can reach you.</span>
+        ) : isAndroid ? (
+          <span>In Chrome, tap <strong>⋮</strong> (top right), then <strong>Install app</strong> or <strong>Add to Home screen</strong>. Opens like an app and reminders can reach you.</span>
+        ) : (
+          <span>On iPhone Safari: <strong>Share → Add to Home Screen</strong>. On Android Chrome: <strong>⋮ → Install app / Add to Home screen</strong>.</span>
+        )}
+      </div>
+      <button type="button" className="install-banner-close" aria-label="Dismiss"
+        onClick={dismiss}>✕</button>
+    </section>
+  );
+}
+
 function HowItWorks() {
   const steps: [string, string][] = [
     ["📸 Snap a notice", "Screenshot a school notice, invite, bill or coupon — AI reads the date for you."],
@@ -1202,6 +1244,7 @@ export default function App() {
             <p className="subtitle">Snap a notice, get a gentle nudge. One shared board for the whole family — dates and reminders sorted by person.</p>
           </div>
         </header>
+        <InstallBanner />
         <section className="start-card how-card">
           <h2>How SnapNudge works</h2>
           <HowItWorks />
@@ -1282,6 +1325,7 @@ export default function App() {
 
       {screen === "board" && (
         <>
+          <InstallBanner />
           <section className="upload-card">
             <div className="upload-title">Add in seconds</div>
             <div className="row">
