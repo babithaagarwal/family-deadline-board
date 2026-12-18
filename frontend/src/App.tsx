@@ -5,6 +5,7 @@ import {
   deleteItem as apiDeleteItem, extractPhoto, extractText, joinFamily,
   listItems, recoverCode, setRecoveryEmail, toggleDoneItem,
   googleConnectUrl, syncGoogle,
+  getPushPublicKey, subscribePush, unsubscribePush,
   type ApiBoardItem, type ExtractionDraft, type GoogleProposal, type GoogleSource,
 } from "./api/client";
 
@@ -296,6 +297,9 @@ export default function App() {
   const [googleSyncing, setGoogleSyncing] = useState(false);
   const [googleSyncError, setGoogleSyncError] = useState("");
   const [googleSyncedOnce, setGoogleSyncedOnce] = useState(false);
+  const [pushEnabled, setPushEnabled] = useState(false);
+  const [pushBusy, setPushBusy] = useState(false);
+  const [pushMessage, setPushMessage] = useState("");
   const fileRef = useRef<HTMLInputElement>(null);
 
   // Returning from Google consent: /?google=connected|error
@@ -427,6 +431,79 @@ export default function App() {
     } catch {
       setRecoverySaveError("Couldn't save the recovery email. The service may be waking up — try again in a minute.");
     } finally { setRecoverySaveBusy(false); }
+  }
+
+  // --- Web push notifications ---
+  function urlB64ToUint8Array(base64String: string): Uint8Array {
+    const padding = "=".repeat((4 - (base64String.length % 4)) % 4);
+    const base64 = (base64String + padding).replace(/-/g, "+").replace(/_/g, "/");
+    const raw = window.atob(base64);
+    const out = new Uint8Array(raw.length);
+    for (let i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
+    return out;
+  }
+
+  async function refreshPushState() {
+    try {
+      if (!("serviceWorker" in navigator) || !("PushManager" in window)) return;
+      const reg = await navigator.serviceWorker.getRegistration();
+      const sub = await reg?.pushManager.getSubscription();
+      setPushEnabled(!!sub && Notification.permission === "granted");
+    } catch { /* push state just stays off */ }
+  }
+
+  async function handleEnablePush() {
+    setPushMessage("");
+    if (!("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window)) {
+      setPushMessage("This browser doesn't support phone notifications. On iPhone, tap Share → Add to Home Screen first, then open the app from the home-screen icon and try again.");
+      return;
+    }
+    setPushBusy(true);
+    try {
+      const permission = await Notification.requestPermission();
+      if (permission !== "granted") {
+        setPushMessage("Notifications are blocked for this app. Allow them in your phone/browser settings, then tap Enable again.");
+        return;
+      }
+      const { publicKey } = await getPushPublicKey();
+      const reg = await navigator.serviceWorker.ready;
+      const sub = await reg.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: urlB64ToUint8Array(publicKey) as BufferSource,
+      });
+      const json = sub.toJSON();
+      if (!json.endpoint || !json.keys?.p256dh || !json.keys?.auth) {
+        throw new Error("subscription missing keys");
+      }
+      await subscribePush(familyId, {
+        endpoint: json.endpoint,
+        keys: { p256dh: json.keys.p256dh, auth: json.keys.auth },
+      });
+      setPushEnabled(true);
+      setPushMessage("Phone notifications on ✓ Reminders will pop up day before + morning of.");
+    } catch {
+      setPushMessage("Couldn't turn on notifications yet — the board service may still be waking up, or push isn't configured on the server. Try again in a minute.");
+    } finally {
+      setPushBusy(false);
+    }
+  }
+
+  async function handleDisablePush() {
+    setPushBusy(true);
+    try {
+      const reg = await navigator.serviceWorker.getRegistration();
+      const sub = await reg?.pushManager.getSubscription();
+      if (sub) {
+        await unsubscribePush(sub.endpoint).catch(() => undefined);
+        await sub.unsubscribe();
+      }
+      setPushEnabled(false);
+      setPushMessage("Phone notifications off on this device. Email reminders still work.");
+    } catch {
+      setPushMessage("Couldn't turn notifications off — try again in a minute.");
+    } finally {
+      setPushBusy(false);
+    }
   }
 
   function switchFamily() {
@@ -797,7 +874,7 @@ export default function App() {
           <h1>Family Deadline Board</h1>
           <p className="subtitle">{needsOwner > 0 ? `${needsOwner} need${needsOwner === 1 ? "s" : ""} an owner` : "Everything has an owner ✓"}</p>
         </div>
-        <button className="ghost" onClick={() => setScreen("family")}>Family</button>
+        <button className="ghost" onClick={() => { setScreen("family"); void refreshPushState(); }}>Family</button>
       </header>
 
       <div className={online === false && syncFailures >= 4 ? "sync-note offline" : "sync-note"} role="status">
@@ -1057,8 +1134,20 @@ export default function App() {
             {recoverySaveBusy ? "Saving…" : "Save recovery email"}
           </button>
           <button className="wide" onClick={switchFamily}>Switch family board</button>
+          <h3>Phone notifications</h3>
+          <p className="note">Get a pop-up on this phone day before + morning of, for every item not done. On iPhone: tap Share → Add to Home Screen first, open the app from the home-screen icon, then enable here (Apple only allows notifications for home-screen apps).</p>
+          {pushEnabled ? (
+            <button className="wide" disabled={pushBusy} onClick={() => void handleDisablePush()}>
+              {pushBusy ? "Turning off…" : "✓ Phone notifications on — tap to turn off"}
+            </button>
+          ) : (
+            <button className="primary wide" disabled={pushBusy} onClick={() => void handleEnablePush()}>
+              {pushBusy ? "Enabling…" : "🔔 Enable phone notifications"}
+            </button>
+          )}
+          {pushMessage && <p className="note" role="status">{pushMessage}</p>}
           <h3>Reminder defaults</h3>
-          <p className="note">Reminders: email to recovery address, day before + morning of, for every item not done.</p>
+          <p className="note">Reminders: phone notification (if enabled above) + email to recovery address, day before + morning of, for every item not done.</p>
         </section>
       )}
 
