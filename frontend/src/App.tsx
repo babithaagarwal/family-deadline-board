@@ -2,8 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import "./styles.css";
 import {
   addItem as apiAddItem, assignItem as apiAssignItem, createFamily,
-  deleteItem as apiDeleteItem, joinFamily, listItems,
-  toggleDoneItem, type ApiBoardItem,
+  deleteItem as apiDeleteItem, joinFamily, listItems, recoverCode,
+  setRecoveryEmail, toggleDoneItem, type ApiBoardItem,
 } from "./api/client";
 
 type Person = "Babitha" | "Suresh" | "Aarushi" | "Ishita";
@@ -170,6 +170,13 @@ export default function App() {
   const [syncing, setSyncing] = useState(false);
   const [startName, setStartName] = useState("");
   const [startCode, setStartCode] = useState("");
+  const [startEmail, setStartEmail] = useState("");
+  const [recoverEmail, setRecoverEmail] = useState("");
+  const [recoverBusy, setRecoverBusy] = useState(false);
+  const [recoverMessage, setRecoverMessage] = useState("");
+  const [familyRecoveryEmail, setFamilyRecoveryEmail] = useState("");
+  const [recoverySaveBusy, setRecoverySaveBusy] = useState(false);
+  const [recoverySaveError, setRecoverySaveError] = useState("");
   const [startBusy, setStartBusy] = useState(false);
   const [startError, setStartError] = useState("");
   const [filter, setFilter] = useState<Person | "All">("All");
@@ -223,9 +230,14 @@ export default function App() {
 
   async function handleCreateFamily() {
     const name = startName.trim() || "Our family";
+    const email = startEmail.trim();
+    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      setStartError("That recovery email doesn't look right — check it or leave it blank.");
+      return;
+    }
     setStartBusy(true); setStartError("");
     try {
-      const fam = await createFamily(name);
+      const fam = await createFamily(name, email || undefined);
       adoptFamily(fam.id, fam.inviteCode, fam.name ?? name);
       setToast(`Board created — invite code ${fam.inviteCode}`);
     } catch {
@@ -243,6 +255,38 @@ export default function App() {
     } catch {
       setStartError("That code didn't work, or the service is waking up. Check the code and try again.");
     } finally { setStartBusy(false); }
+  }
+
+  async function handleRecoverCode() {
+    const email = recoverEmail.trim();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      setRecoverMessage("Enter the recovery email you used when creating the board.");
+      return;
+    }
+    setRecoverBusy(true); setRecoverMessage("");
+    try {
+      const res = await recoverCode(email);
+      setRecoverMessage(res.message);
+    } catch {
+      setRecoverMessage("Couldn't reach the board service. It may be waking up — try again in a minute.");
+    } finally { setRecoverBusy(false); }
+  }
+
+
+  async function handleSaveRecoveryEmail() {
+    const email = familyRecoveryEmail.trim();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      setRecoverySaveError("That recovery email doesn't look right — check it and try again.");
+      return;
+    }
+    setRecoverySaveBusy(true); setRecoverySaveError("");
+    try {
+      const fam = await setRecoveryEmail(familyId, email);
+      setFamilyRecoveryEmail(fam.recoveryEmail ?? email.toLowerCase());
+      setToast("Recovery email saved ✓");
+    } catch {
+      setRecoverySaveError("Couldn't save the recovery email. The service may be waking up — try again in a minute.");
+    } finally { setRecoverySaveBusy(false); }
   }
 
   function switchFamily() {
@@ -389,6 +433,11 @@ export default function App() {
             <input value={startName} onChange={e => setStartName(e.target.value)}
               placeholder="e.g. Agarwal family" disabled={startBusy} />
           </label>
+          <label>Recovery email <span className="note">(optional)</span>
+            <input type="email" value={startEmail} onChange={e => setStartEmail(e.target.value)}
+              placeholder="you@example.com" disabled={startBusy} autoComplete="email" />
+          </label>
+          <p className="note">We'll email your code here if you forget it.</p>
           <button className="primary wide" disabled={startBusy} onClick={() => void handleCreateFamily()}>
             {startBusy ? "Waking up the board…" : "Create family board"}
           </button>
@@ -403,6 +452,18 @@ export default function App() {
           <button className="primary wide" disabled={startBusy} onClick={() => void handleJoinFamily()}>
             {startBusy ? "Waking up the board…" : "Log in with code"}
           </button>
+        </section>
+        <section className="start-card">
+          <h2>Forgot your code?</h2>
+          <p className="note">Enter the recovery email from when the board was created and we'll email the code to it.</p>
+          <label>Recovery email
+            <input type="email" value={recoverEmail} onChange={e => setRecoverEmail(e.target.value)}
+              placeholder="you@example.com" disabled={recoverBusy} autoComplete="email" />
+          </label>
+          <button className="wide" disabled={recoverBusy} onClick={() => void handleRecoverCode()}>
+            {recoverBusy ? "Waking up the board…" : "Email me my code"}
+          </button>
+          {recoverMessage && <p className="note" role="status">{recoverMessage}</p>}
         </section>
         {startBusy && <p className="note">First connection can take up to a minute while the board wakes up.</p>}
         {startError && <p className="error" role="alert">{startError}</p>}
@@ -583,6 +644,18 @@ export default function App() {
           <div className="invite">{inviteCode || "—"}</div>
           <button className="wide" onClick={() => { void navigator.clipboard?.writeText(inviteCode); setToast("Invite code copied"); }}>Copy invite code</button>
           <p className="note">Share this code: family members open this app, tap "Join with an invite code", and see the same board — assignments sync across phones.</p>
+          <h3>Recovery email</h3>
+          <p className="note">If you forget your family code, we'll email it here.</p>
+          <label>Recovery email
+            <input type="email" value={familyRecoveryEmail}
+              onChange={e => setFamilyRecoveryEmail(e.target.value)}
+              placeholder="e.g. you@example.com" disabled={recoverySaveBusy} />
+          </label>
+          {recoverySaveError && <p className="error" role="alert">{recoverySaveError}</p>}
+          <button className="primary wide" disabled={recoverySaveBusy}
+            onClick={() => void handleSaveRecoveryEmail()}>
+            {recoverySaveBusy ? "Saving…" : "Save recovery email"}
+          </button>
           <button className="wide" onClick={switchFamily}>Switch family board</button>
           <h3>Reminder defaults</h3>
           <p className="note">Day before + morning of, for every item.</p>
