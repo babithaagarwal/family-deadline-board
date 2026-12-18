@@ -698,7 +698,7 @@ export default function App() {
   const [shopBuyer, setShopBuyer] = useState<string>("Everyone");
   const [checkDays, setCheckDays] = useState<number[]>([6]); // Saturday default, multi-select
   const [checkTime, setCheckTime] = useState("10:00");
-  const [priceCheckId, setPriceCheckId] = useState<string>("");
+  const [expandedShopId, setExpandedShopId] = useState<string>("");
   const [listening, setListening] = useState(false);
   const [voiceStopping, setVoiceStopping] = useState(false);
   const [voiceTranscript, setVoiceTranscript] = useState("");
@@ -1973,57 +1973,77 @@ export default function App() {
           </div>
 
           <h3>To buy ({shoppingOpen})</h3>
-          {shoppingItems.filter(i => !i.done).map(item => (
-            <article key={item.id} className="card proposal-card">
-              <div className="card-main">
-                <strong>{item.title}</strong>
-                <span className="meta">
-                  {item.date ? `🗓 ${prettyDate(item.date)}${item.time ? ` · ${item.time}` : ""} · ` : ""}
-                  {`Buyer: ${assigneeLabel(item.assignedTo)}`}
-                  {item.location ? ` · 📍 ${item.location}` : ""}
-                  {item.amount ? ` · ${item.amount}` : ""}
-                </span>
-                {item.actionNeeded && item.actionNeeded !== "Buy" && <span className="meta">{item.actionNeeded}</span>}
-              </div>
-              <div className="proposal-actions">
-                <button className="primary" onClick={() => void toggleDone(item, true)}>✓ Bought</button>
-                <button onClick={() => void removeItem(item, true)}>Delete</button>
-              </div>
-              <AssigneeChips people={PEOPLE} value={item.assignedTo} photos={memberPhotos}
-                ariaLabel={`Buyer for ${item.title}`}
-                onChange={next => void assignOwner(item, next)} />
-              {item.title !== "Check what's finished at home" && (
-                <button className="wide" aria-expanded={priceCheckId === item.id}
-                  onClick={() => setPriceCheckId(priceCheckId === item.id ? "" : item.id)}>
-                  🔎 Find best price
+          <div className="shop-list">
+          {shoppingItems.filter(i => !i.done).map(item => {
+            const expanded = expandedShopId === item.id;
+            const isCheck = item.title === "Check what's finished at home";
+            return (
+            <article key={item.id} className="shop-row">
+              <div className="shop-line">
+                <button className="shop-check" aria-label={`Mark ${item.title} bought`}
+                  onClick={() => void toggleDone(item, true)}>☐</button>
+                <button className="shop-main" aria-expanded={expanded}
+                  onClick={() => setExpandedShopId(expanded ? "" : item.id)}>
+                  <span className="shop-name">{item.title}</span>
+                  <span className="shop-sub">
+                    {item.date ? `🗓 ${prettyDate(item.date)}${item.time ? ` ${item.time}` : ""} · ` : ""}
+                    {assigneeLabel(item.assignedTo)}
+                    {item.amount ? ` · ${item.amount}` : ""}
+                    {item.location ? ` · 📍 ${item.location}` : ""}
+                  </span>
                 </button>
-              )}
-              {priceCheckId === item.id && (
-                <div className="price-sheet">
-                  <p className="note">Compare price, delivery and pickup for “{priceSearchTerm(item.title)}” — each opens in a new tab:</p>
-                  <div className="price-links">
-                    {priceCheckLinks(item.title).map(link => (
-                      <a key={link.label} href={link.href} target="_blank" rel="noopener noreferrer">
-                        {link.label} ↗
-                      </a>
-                    ))}
-                  </div>
+                {!isCheck && (
+                  <button className="shop-icon" aria-label={`Find best price for ${item.title}`}
+                    aria-expanded={expanded}
+                    onClick={() => setExpandedShopId(expanded ? "" : item.id)}>🔎</button>
+                )}
+                <button className="shop-icon danger-icon" aria-label={`Delete ${item.title}`}
+                  onClick={() => void removeItem(item, true)}>🗑</button>
+              </div>
+              {expanded && (
+                <div className="shop-expand">
+                  <span className="field-label">Who buys</span>
+                  <AssigneeChips people={PEOPLE} value={item.assignedTo} photos={memberPhotos}
+                    ariaLabel={`Buyer for ${item.title}`}
+                    onChange={next => void assignOwner(item, next)} />
+                  {item.actionNeeded && item.actionNeeded !== "Buy" && <p className="tiny-note">{item.actionNeeded}</p>}
+                  {!isCheck && (
+                    <div className="price-sheet">
+                      <p className="note">Best price for “{priceSearchTerm(item.title)}”:</p>
+                      <div className="price-links">
+                        {priceCheckLinks(item.title).map(link => (
+                          <a key={link.label} href={link.href} target="_blank" rel="noopener noreferrer">
+                            {link.label} ↗
+                          </a>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
             </article>
-          ))}
+            );
+          })}
+          </div>
           {shoppingOpen === 0 && <p className="empty">Nothing to buy ✓ Add what finished above.</p>}
 
           {shoppingItems.some(i => i.done) && <h3>Bought ✓</h3>}
+          <div className="shop-list">
           {shoppingItems.filter(i => i.done).map(item => (
-            <article key={item.id} className="card done">
-              <div className="card-main">
-                <strong>{item.title}</strong>
-                <span className="meta">{item.assignedTo ? `Bought by ${assigneeLabel(item.assignedTo)}` : "Bought"}</span>
+            <article key={item.id} className="shop-row bought">
+              <div className="shop-line">
+                <button className="shop-check checked" aria-label={`Undo bought ${item.title}`}
+                  onClick={() => void toggleDone(item, true)}>✓</button>
+                <div className="shop-main static">
+                  <span className="shop-name">{item.title}</span>
+                  <span className="shop-sub">{item.assignedTo ? assigneeLabel(item.assignedTo) : ""}</span>
+                </div>
+                <button className="shop-icon danger-icon" aria-label={`Delete ${item.title}`}
+                  onClick={() => void removeItem(item, true)}>🗑</button>
               </div>
-              <button onClick={() => void toggleDone(item, true)}>Undo</button>
             </article>
           ))}
+          </div>
         </section>
       )}
 

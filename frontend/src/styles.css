@@ -298,3 +298,26 @@ button.avatar-remove { min-height: 0; padding: 2px 4px; font-size: 12px; }
 .field-label { display: block; font-size: 14px; font-weight: 600; margin-bottom: 2px; }
 .badge.assigned .avatar + .avatar { margin-left: -6px; }
 .shop-add-row { display: block; }
+
+/* Shopping list: straight-to-the-point rows. Checkbox, name/qty,
+   buyer small underneath; buyer chips + price links only on tap. */
+.shop-list { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; }
+.shop-row { background: #fff; border: 1px solid #e2e6ea; border-radius: 14px;
+  padding: 6px 8px 6px 4px; }
+.shop-line { display: flex; align-items: center; gap: 4px; }
+button.shop-check { flex: none; width: 44px; height: 44px; min-height: 44px; padding: 0;
+  border: 0; background: transparent; font-size: 24px; color: #14708c; }
+button.shop-check.checked { color: #22a06b; font-weight: 800; }
+button.shop-main, .shop-main.static { flex: 1; min-width: 0; display: flex; flex-direction: column;
+  align-items: flex-start; gap: 1px; text-align: left; border: 0; background: transparent;
+  padding: 8px 4px; min-height: 44px; }
+.shop-name { font-weight: 600; font-size: 16px; overflow-wrap: anywhere; }
+.shop-sub { color: #5f6b76; font-size: 13px; overflow-wrap: anywhere; }
+button.shop-icon { flex: none; width: 40px; height: 44px; min-height: 44px; padding: 0;
+  border: 0; background: transparent; font-size: 17px; }
+button.shop-icon.danger-icon { opacity: .55; font-size: 15px; }
+.shop-row.bought { opacity: .6; }
+.shop-row.bought .shop-name { text-decoration: line-through; }
+.shop-expand { padding: 4px 8px 10px 48px; display: flex; flex-direction: column; gap: 6px; }
+.shop-expand .price-sheet { margin-top: 4px; }
+@media (max-width: 380px) { .shop-expand { padding-left: 12px; } }
