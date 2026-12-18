@@ -779,7 +779,7 @@ export default function App() {
           </button>
           <button className="wide" onClick={switchFamily}>Switch family board</button>
           <h3>Reminder defaults</h3>
-          <p className="note">Day before + morning of, for every item.</p>
+          <p className="note">Reminders: email to recovery address, day before + morning of, for every item not done.</p>
         </section>
       )}
 
