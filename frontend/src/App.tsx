@@ -237,7 +237,7 @@ function HelpSuggestionsCard({ onSent }: { onSent: (msg: string) => void }) {
     try {
       await sendFeedback(text, name, replyTo);
       setMessage(""); setName(""); setEmail("");
-      onSent("Thanks! Message sent to Babitha ✓");
+      onSent("Thanks! Sent ✓");
     } catch {
       setError("Couldn't send just now — please try again in a bit.");
     } finally {
@@ -246,8 +246,8 @@ function HelpSuggestionsCard({ onSent }: { onSent: (msg: string) => void }) {
   };
   return (
     <section className="settings-card">
-      <h3>Help &amp; suggestions</h3>
-      <p className="note">Need help or have an idea? Write it here — it goes straight to Babitha.</p>
+      <h3>Comments or suggestions</h3>
+      <p className="note">Need help or have an idea? Write it here and tap Send.</p>
       <div className="form feedback-form">
         <label>Your message
           <textarea value={message} rows={4} maxLength={2000}
@@ -265,7 +265,7 @@ function HelpSuggestionsCard({ onSent }: { onSent: (msg: string) => void }) {
         {error && <p className="error" role="alert">{error}</p>}
         <button type="button" className="help-contact-button"
           onClick={() => void send()} disabled={sending || !message.trim()}>
-          {sending ? "Sending…" : "✉️ Send to Babitha"}
+          {sending ? "Sending…" : "Send"}
         </button>
       </div>
     </section>
