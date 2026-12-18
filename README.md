@@ -103,7 +103,8 @@ The frontend talks to the live API by default; override with
 - [x] Real AI photo extraction (Google Gemini `gemini-2.5-flash`, server-side; backend needs `GEMINI_API_KEY`. Photo + pasted text, confirm-before-save, manual fallback if AI is unavailable)
 - [x] Email recovery for forgotten family codes (code emailed via Resend; backend needs `RESEND_API_KEY`, optional `MAIL_FROM` with a verified sender domain). Email login still planned.
 - [ ] Live Gmail + Google Calendar sync (propose, never auto-save)
-- [ ] Push reminders
+- [x] Email reminders (day before + morning of, emailed via Resend to the family recovery address; hourly scheduled job, each reminder sent once)
+- [ ] Push reminders (needs VAPID keys + service worker; email is the v1 reminder channel)
 - [ ] Verify custom sending domain so recovery emails reach all families
       (step-by-step: `docs/domain-email-setup.md`; do after thorough testing)
 - [ ] Beta with 10 families; watch week-2 second-notice rate
