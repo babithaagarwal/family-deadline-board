@@ -205,3 +205,18 @@ export function unsubscribePush(endpoint: string): Promise<{ subscribed: boolean
     body: JSON.stringify({ endpoint }),
   });
 }
+
+// --- In-app feedback ---
+// Sends a help/suggestion message to Babitha by email (backend Resend).
+export function sendFeedback(
+  message: string, name?: string, email?: string,
+): Promise<{ sent: boolean }> {
+  return request<{ sent: boolean }>("/feedback", {
+    method: "POST",
+    body: JSON.stringify({
+      message: message.trim(),
+      name: name?.trim() || undefined,
+      email: email?.trim() || undefined,
+    }),
+  });
+}
