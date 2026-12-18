@@ -61,7 +61,7 @@ public class GoogleSyncController {
       "https://www.googleapis.com/auth/calendar.readonly";
   private static final List<String> ALL_SOURCES = List.of("gmail", "calendar");
   private static final String GMAIL_QUERY =
-      "newer_than:7d (school OR deadline OR due OR appointment OR coupon OR bill OR RSVP)";
+      "newer_than:30d (school OR deadline OR due OR appointment OR coupon OR bill OR RSVP)";
 
   private final FamilyRepository families;
   private final ExtractionController extraction;
@@ -244,7 +244,7 @@ public class GoogleSyncController {
 
   private List<String> gmailTexts(String accessToken) throws Exception {
     String listUrl = "https://gmail.googleapis.com/gmail/v1/users/me/messages"
-        + "?maxResults=10&q=" + enc(GMAIL_QUERY);
+        + "?maxResults=25&q=" + enc(GMAIL_QUERY);
     JsonNode list = getJson(listUrl, accessToken);
     List<String> texts = new ArrayList<>();
     for (JsonNode msg : list.path("messages")) {
@@ -295,21 +295,32 @@ public class GoogleSyncController {
 
   // --- Calendar (read-only) ---
 
+  // All upcoming events in the next 365 days, paginated (Google caps
+  // maxResults at 2500; 250/page keeps each response small). Safety cap
+  // 1000 events so one sync cannot run extraction forever; the frontend
+  // dedupes against items already on the board.
   private List<String> calendarTexts(String accessToken) throws Exception {
     Instant now = Instant.now();
-    String url = "https://www.googleapis.com/calendar/v3/calendars/primary/events"
+    String base = "https://www.googleapis.com/calendar/v3/calendars/primary/events"
         + "?timeMin=" + enc(now.toString())
-        + "&timeMax=" + enc(now.plus(30, ChronoUnit.DAYS).toString())
-        + "&maxResults=20&singleEvents=true&orderBy=startTime";
-    JsonNode list = getJson(url, accessToken);
+        + "&timeMax=" + enc(now.plus(365, ChronoUnit.DAYS).toString())
+        + "&maxResults=250&singleEvents=true&orderBy=startTime";
     List<String> texts = new ArrayList<>();
-    for (JsonNode event : list.path("items")) {
-      String start = event.path("start").path("dateTime").asText(
-          event.path("start").path("date").asText(""));
-      texts.add("Calendar event: " + event.path("summary").asText("")
-          + "\nStarts: " + start
-          + "\nLocation: " + event.path("location").asText("")
-          + "\n\n" + truncate(event.path("description").asText(""), 2000));
+    String pageToken = "";
+    while (texts.size() < 1000) {
+      String url = base + (pageToken.isBlank() ? "" : "&pageToken=" + enc(pageToken));
+      JsonNode list = getJson(url, accessToken);
+      for (JsonNode event : list.path("items")) {
+        String start = event.path("start").path("dateTime").asText(
+            event.path("start").path("date").asText(""));
+        texts.add("Calendar event: " + event.path("summary").asText("")
+            + "\nStarts: " + start
+            + "\nLocation: " + event.path("location").asText("")
+            + "\n\n" + truncate(event.path("description").asText(""), 2000));
+        if (texts.size() >= 1000) break;
+      }
+      pageToken = list.path("nextPageToken").asText("");
+      if (pageToken.isBlank()) break;
     }
     return texts;
   }
