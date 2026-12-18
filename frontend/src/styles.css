@@ -257,7 +257,7 @@ button.nav-btn .nav-icon { font-size: 17px; line-height: 1.1; }
 /* Add to Home Screen install banner (start screen + board) */
 .install-banner { display: flex; align-items: flex-start; gap: 8px;
   background: #eef6f8; border: 1px solid #bfd9e2; border-radius: 14px;
-  padding: 11px 8px 11px 12px; margin: 10px 0; }
+  padding: 11px 12px; margin: 10px 0; }
 .install-banner-text { display: flex; flex-direction: column; gap: 3px; min-width: 0; flex: 1; }
 .install-banner-text strong { font-size: 14px; color: #0f5b72; }
 .install-banner-text span { font-size: 13px; color: #3d4a55; }
@@ -269,6 +269,3 @@ button.install-banner-action:disabled { opacity: .65; }
 .install-banner-steps { margin: 6px 0 2px; padding-left: 20px;
   font-size: 13px; color: #3d4a55; display: flex; flex-direction: column; gap: 3px; }
 .install-banner-steps strong { font-size: 13px; color: #1f2933; }
-button.install-banner-close { flex: none; min-height: 36px; min-width: 36px;
-  padding: 4px 8px; border: 0; background: transparent; color: #5f6b76;
-  font-size: 15px; border-radius: 8px; }

@@ -87,8 +87,6 @@ function MicIcon({ pulsing = false }: { pulsing?: boolean }) {
   );
 }
 
-const INSTALL_BANNER_DISMISSED_KEY = "snapnudge-install-banner-dismissed-v2";
-
 // Chrome/Android fires beforeinstallprompt once the PWA is installable;
 // capture it at module load (it can fire before the banner mounts, and
 // the banner remounts between start screen and board) so the banner's
@@ -116,18 +114,13 @@ if (typeof window !== "undefined") {
 }
 
 // "Add to Home Screen" banner: shown as soon as the app opens (start
-// screen and board) until dismissed; hidden only when truly installed
-// (standalone display mode / iOS navigator.standalone). In-app browsers
-// can report minimal-ui, so that must NOT hide it.
+// screen and board) and stays until SnapNudge is opened from the Home
+// Screen; hidden only then (standalone display mode / iOS
+// navigator.standalone). There is no dismiss — in-app browsers can
+// report minimal-ui, so that must NOT hide it.
 function InstallBanner() {
-  const [visible, setVisible] = useState(() => {
-    try {
-      if (localStorage.getItem(INSTALL_BANNER_DISMISSED_KEY)) return false;
-    } catch { /* private mode: still show */ }
-    const standalone = window.matchMedia("(display-mode: standalone)").matches
-      || (window.navigator as { standalone?: boolean }).standalone === true;
-    return !standalone;
-  });
+  const standalone = window.matchMedia("(display-mode: standalone)").matches
+    || (window.navigator as { standalone?: boolean }).standalone === true;
   const [canInstall, setCanInstall] = useState(() => deferredInstallPrompt !== null);
   const [showSteps, setShowSteps] = useState(false);
   const [installing, setInstalling] = useState(false);
@@ -137,15 +130,11 @@ function InstallBanner() {
     window.addEventListener(INSTALL_AVAILABLE_EVENT, sync);
     return () => window.removeEventListener(INSTALL_AVAILABLE_EVENT, sync);
   }, []);
-  if (!visible) return null;
+  if (standalone) return null;
   const ua = window.navigator.userAgent;
   const isIOS = /iphone|ipad|ipod/i.test(ua)
     || (/macintosh/i.test(ua) && window.navigator.maxTouchPoints > 1);
   const isAndroid = /android/i.test(ua);
-  const dismiss = () => {
-    try { localStorage.setItem(INSTALL_BANNER_DISMISSED_KEY, "1"); } catch { /* ignore */ }
-    setVisible(false);
-  };
   const install = async () => {
     const promptEvent = deferredInstallPrompt;
     if (!promptEvent || installing) return;
@@ -156,8 +145,7 @@ function InstallBanner() {
       // A captured prompt can only be used once.
       deferredInstallPrompt = null;
       setCanInstall(false);
-      if (choice.outcome === "accepted") setVisible(false);
-      else setShowSteps(true); // declined: fall back to manual steps
+      if (choice.outcome !== "accepted") setShowSteps(true); // declined: manual steps
     } catch {
       deferredInstallPrompt = null;
       setCanInstall(false);
@@ -205,8 +193,6 @@ function InstallBanner() {
           </>
         )}
       </div>
-      <button type="button" className="install-banner-close" aria-label="Dismiss"
-        onClick={dismiss}>✕</button>
     </section>
   );
 }
