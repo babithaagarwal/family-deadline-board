@@ -135,6 +135,7 @@ The frontend talks to the live API by default; override with
 | GET | `/api/push/public-key` | VAPID public key for PushManager.subscribe (auto-generated + persisted in DB when env unset) |
 | POST | `/api/push/subscribe` | Save a device push subscription for a family (upsert by endpoint) |
 | POST | `/api/push/unsubscribe` | Remove a device push subscription by endpoint |
+| GET/PUT/DELETE | `/api/families/{id}/photos[/{person}]` | Family member avatar photos (small JPEG data URL per person) |
 | POST | `/api/feedback` | Send a help/suggestion message to Babitha by email (`{message, name?, email?}`) |
 
 ## Privacy
