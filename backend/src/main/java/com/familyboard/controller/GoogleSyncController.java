@@ -82,7 +82,7 @@ public class GoogleSyncController {
       @Value("${GOOGLE_CLIENT_SECRET:}") String clientSecret,
       @Value("${GOOGLE_REDIRECT_URI:https://family-deadline-board-api.onrender.com/api/google/callback}")
           String redirectUri,
-      @Value("${FRONTEND_URL:https://family-deadline-board.vercel.app}") String frontendUrl) {
+      @Value("${FRONTEND_URL:https://snapnudge.vercel.app}") String frontendUrl) {
     this.families = families;
     this.extraction = extraction;
     this.clientId = clientId;
