@@ -301,7 +301,7 @@ public class GoogleSyncController {
     Instant now = Instant.now();
     String url = "https://www.googleapis.com/calendar/v3/calendars/primary/events"
         + "?timeMin=" + enc(now.toString())
-        + "&timeMax=" + enc(now.plus(14, ChronoUnit.DAYS).toString())
+        + "&timeMax=" + enc(now.plus(30, ChronoUnit.DAYS).toString())
         + "&maxResults=20&singleEvents=true&orderBy=startTime";
     JsonNode list = getJson(url, accessToken);
     List<String> texts = new ArrayList<>();
