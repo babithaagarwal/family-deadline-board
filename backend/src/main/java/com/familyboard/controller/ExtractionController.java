@@ -37,7 +37,7 @@ import java.util.Map;
 public class ExtractionController {
   private static final Logger log = LoggerFactory.getLogger(ExtractionController.class);
   private static final String GEMINI_URL =
-      "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent";
+      "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent";
   private static final List<String> FIELDS = List.of(
       "title", "person", "category", "date", "time", "location",
       "amount", "actionNeeded", "sourceText", "confidence");
