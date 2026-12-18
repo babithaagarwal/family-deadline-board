@@ -22,14 +22,14 @@ public class RecoveryMailService {
 
   public RecoveryMailService(
       @Value("${RESEND_API_KEY:}") String apiKey,
-      @Value("${MAIL_FROM:Family Board <onboarding@resend.dev>}") String mailFrom) {
+      @Value("${MAIL_FROM:SnapNudge <onboarding@resend.dev>}") String mailFrom) {
     this.apiKey = apiKey;
     this.mailFrom = mailFrom;
   }
 
   public void sendFamilyCode(Family family) {
     String name = family.name == null || family.name.isBlank() ? "your family" : family.name;
-    String subject = "Your Family Board code";
+    String subject = "Your SnapNudge code";
     String text = "Hi,\n\nThe family code for " + name + " is: " + family.inviteCode
         + "\n\nOpen https://family-deadline-board.vercel.app/ and choose "
         + "\"Log in with code\" to get back to your board.\n\n"

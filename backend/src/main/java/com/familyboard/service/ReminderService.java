@@ -73,7 +73,7 @@ public class ReminderService {
     String whenText = item.date.format(DATE_FMT)
         + (item.time != null ? " " + item.time.format(TIME_FMT) : "");
     String subject = when + ": " + item.title + person + " " + whenText;
-    StringBuilder text = new StringBuilder("Hi,\n\nReminder from Family Board:\n\n")
+    StringBuilder text = new StringBuilder("Hi,\n\nReminder from SnapNudge:\n\n")
         .append(when).append(": ").append(item.title).append(person)
         .append(" — ").append(whenText).append("\n");
     if (item.assignedTo != null && !item.assignedTo.isBlank())
