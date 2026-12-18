@@ -72,11 +72,13 @@ Save Changes — Render redeploys automatically.
    the board).
 2. Tap **Connect Gmail & Calendar** → approve the read-only consent as a
    test user. You return to the app with "Google connected ✓".
-3. Tap **Sync now**. Proposals appear from the last 7 days of
+3. Tap **Sync now**. Items come from the last 30 days of
    date-and-reminder Gmail (school/deadline/due/appointment/coupon/bill/RSVP,
-   max 10) and the next 30 days of Calendar events (max 20).
-4. **Add** saves that one item to the board (reminder set day before +
-   morning of). **Dismiss** drops the proposal. Nothing saves on its own.
+   max 25) and all upcoming Calendar events in the next 365 days
+   (paginated, safety cap 1000).
+4. Items with a title + date auto-save with Undo (duplicates already on
+   the board skipped). Anything missing a title or date waits as an
+   **Add**/**Dismiss** confirm card.
 
 ## How it works / privacy
 

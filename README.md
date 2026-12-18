@@ -49,7 +49,8 @@ whole family by default, school-first, and simple enough to open for
 - Automatic sync screen: Gmail-only, Calendar-only, or both (toggles,
   both on by default; connect requests only the ticked read-only
   scopes); Sync now auto-saves dates and reminders from the ticked sources
-  (Calendar: next 30 days of events) that
+  (Gmail: last 30 days, max 25;
+  Calendar: all upcoming events in the next 365 days, paginated) that
   have a title + valid date (duplicates already on the board skipped,
   "Added ✓" list with Undo per item); items missing a title or date
   stay as Add/Dismiss confirm cards
