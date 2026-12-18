@@ -87,18 +87,19 @@ function MicIcon({ pulsing = false }: { pulsing?: boolean }) {
   );
 }
 
-const INSTALL_BANNER_DISMISSED_KEY = "snapnudge-install-banner-dismissed";
+const INSTALL_BANNER_DISMISSED_KEY = "snapnudge-install-banner-dismissed-v2";
 
 // "Add to Home Screen" banner: shown as soon as the app opens (start
-// screen and board) until dismissed; hidden when already installed
-// (standalone display mode). Steps match the visitor's platform.
+// screen and board) until dismissed; hidden only when truly installed
+// (standalone display mode / iOS navigator.standalone). In-app browsers
+// can report minimal-ui, so that must NOT hide it. Steps match the
+// visitor's platform.
 function InstallBanner() {
   const [visible, setVisible] = useState(() => {
     try {
       if (localStorage.getItem(INSTALL_BANNER_DISMISSED_KEY)) return false;
     } catch { /* private mode: still show */ }
     const standalone = window.matchMedia("(display-mode: standalone)").matches
-      || window.matchMedia("(display-mode: minimal-ui)").matches
       || (window.navigator as { standalone?: boolean }).standalone === true;
     return !standalone;
   });
