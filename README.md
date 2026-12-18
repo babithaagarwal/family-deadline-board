@@ -1,14 +1,109 @@
 # Family Deadline Board
 
-Family-shared deadline board: screenshot/photo/paste a school notice, bill,
-appointment or coupon -> AI extracts the deadline sorted by person ->
-confirm -> shared Today/This week board with reminders.
+A family-shared deadline board. Screenshot or photo a school notice, bill,
+appointment, or coupon, confirm the extracted deadline, and it lands on one
+shared board sorted by person — with owners and reminders both parents can see.
 
-## Structure
-- `frontend/` React + TypeScript PWA (installable, no app store)
-- `backend/` Java Spring Boot REST API + Postgres
-- `docs/` architecture, deployment, privacy notes
+**Live app:** https://family-deadline-board.vercel.app/
+**API:** https://family-deadline-board-api.onrender.com
 
-## Run locally (once scaffolded)
-- Backend: `cd backend && ./mvnw spring-boot:run`
-- Frontend: `cd frontend && npm install && npm run dev`
+## Why
+
+Families miss deadlines that arrive as screenshots, school notices, emails,
+and coupons. General AI assistants are personal; this board is shared by the
+whole family by default, school-first, and simple enough to open for
+10 seconds: Today / This week, sorted by person, no chat.
+
+## How it works
+
+1. One person creates a family board and gets a family code.
+2. Family members open the link and log in with that code — same board,
+   assignments sync across phones.
+3. Add a deadline by screenshot/photo, pasted text, or manual entry.
+4. Confirm screen shows the source and editable fields. Nothing saves
+   until you tap Save — wrong deadlines destroy trust.
+5. Assign an owner. Reminders default to day-before + morning-of.
+
+> Keep your family code safe: in v1 the code is the login. Email recovery
+> is planned so a forgotten code cannot lock a family out.
+
+## Features (v1)
+
+- Board: Today / This week / Later, per-person filter chips, needs-owner badges
+- Add: photo/screenshot upload with preview, paste-text draft, manual add
+- Confirm-before-save with source text
+- Item detail: assign owner, mark done, delete
+- Family screen: members, counts, invite/login code with copy button
+- Automatic sync screen: Connect Gmail / Google Calendar options
+  (live reading not enabled yet, labeled in the app)
+- Cross-phone sync via the backend API, with offline fallback
+
+## Tech stack
+
+- **Frontend:** React + TypeScript PWA (installable, no app store), Vite
+- **Backend:** Java Spring Boot REST API
+- **Database:** PostgreSQL
+- **Hosting:** Vercel (frontend), Render (backend + database), free tiers
+
+## Repository structure
+
+```
+frontend/   React PWA (src/App.tsx screens, src/api/client.ts API client)
+backend/    Spring Boot API (controller / model / repository / config)
+docs/       Deployment and sharing plan, privacy notes
+```
+
+## Run locally
+
+Backend (needs Postgres; see `backend/src/main/resources/application.yml`):
+
+```bash
+cd backend
+DATABASE_URL=jdbc:postgresql://localhost:5432/familyboard \
+DB_USER=familyboard DB_PASSWORD=secret ./mvnw spring-boot:run
+```
+
+Frontend:
+
+```bash
+cd frontend
+npm install
+npm run dev
+```
+
+The frontend talks to the live API by default; override with
+`VITE_API_BASE=http://localhost:8080/api`.
+
+## API
+
+| Method | Path | Purpose |
+|---|---|---|
+| POST | `/api/families` | Create family, returns invite/login code |
+| GET | `/api/families/join/{code}` | Log in / join with family code |
+| GET | `/api/families/{familyId}/items` | List board items |
+| POST | `/api/families/{familyId}/items` | Add item |
+| PATCH | `/api/items/{id}/assign` | Assign owner |
+| PATCH | `/api/items/{id}/done` | Toggle done |
+| DELETE | `/api/items/{id}` | Delete item |
+| POST | `/api/extract/text` | Extraction draft (placeholder) |
+
+## Privacy
+
+- Kids: first names/nicknames only, no birthdates in v1.
+- No ads, no selling data.
+- Source images are used only to extract the deadline; AI image processing
+  will be disclosed before first upload when live extraction ships.
+- Secrets live in environment variables only, never in git.
+
+## Roadmap
+
+- [ ] Real AI photo extraction (vision model, server-side)
+- [ ] Email recovery / email login for forgotten family codes
+- [ ] Live Gmail + Google Calendar sync (propose, never auto-save)
+- [ ] Push reminders
+- [ ] Beta with 10 families; watch week-2 second-notice rate
+
+## Status
+
+Deployed and verified end to end: create family → add item → assign →
+synced across reloads/phones. Built by Babitha Agarwal.
