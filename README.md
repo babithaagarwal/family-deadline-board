@@ -1,4 +1,6 @@
-# Family Board
+# SnapNudge
+
+**Snap a notice, get a gentle nudge.**
 
 A family-shared board for dates and reminders. Screenshot or photo a school notice, bill,
 appointment, invite, or coupon — confident reads land on one
