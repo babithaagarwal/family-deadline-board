@@ -26,7 +26,7 @@ import java.util.List;
 import java.util.Map;
 
 // Real AI extraction via Google Gemini (server-side only; the API key
-// never reaches the browser). Returns a DRAFT deadline; the frontend
+// never reaches the browser). Returns a DRAFT board item; the frontend
 // auto-saves confident reads (>=0.85 with title+date, with Undo) and
 // sends the rest to the confirm screen. Requires GEMINI_API_KEY;
 // without it (or if Gemini fails) returns 503 so the frontend can fall
@@ -106,14 +106,14 @@ public class ExtractionController {
     if (today.isBlank()) today = LocalDate.now().toString();
     List<String> people = people(body.get("people"));
     String peopleList = people.isEmpty() ? "[]" : String.join(", ", people);
-    return "You extract one family deadline from " + source + " "
+    return "You extract one family date or reminder from " + source + " "
         + "(a school notice, invite/event, bill, appointment, coupon, or sign-up).\n"
         + "Today is " + today + ". Resolve relative dates like \"tomorrow\" or "
         + "\"this Friday\" against today.\n"
         + "Family members: " + peopleList + ".\n"
         + "Reply with ONLY a JSON object, no markdown, no explanation, with exactly these fields:\n"
         + "{\n"
-        + "  \"title\": \"short deadline title\",\n"
+        + "  \"title\": \"short item title\",\n"
         + "  \"person\": \"one of the family members above\",\n"
         + "  \"category\": \"school|appointment|bill|coupon|signup|event|other\",\n"
         + "  \"date\": \"yyyy-mm-dd\",\n"
@@ -133,7 +133,7 @@ public class ExtractionController {
         + "Category rules: use \"event\" for invites, parties, bhajan, "
         + "celebrations and other gatherings to attend.\n"
         + "confidence is a number from 0 to 1 for how sure you are overall. "
-        + "If there is no clear deadline, still return the JSON with your best "
+        + "If there is no clear date, still return the JSON with your best "
         + "guess and a low confidence.";
   }
 

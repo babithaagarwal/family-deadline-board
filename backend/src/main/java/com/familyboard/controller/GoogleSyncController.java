@@ -42,7 +42,7 @@ import java.util.UUID;
 // OAuth 2.0 authorization-code flow, server-side: the browser is sent to
 // Google consent, Google redirects back to /api/google/callback, and the
 // refresh token is stored on the Family (never returned in API JSON).
-// POST /api/families/{id}/google/sync reads recent deadline-ish Gmail
+// POST /api/families/{id}/google/sync reads recent date-and-reminder Gmail
 // messages and upcoming Calendar events, runs each through the same
 // Gemini extraction as photo/paste, and returns PROPOSED items. Nothing
 // is saved here; the frontend shows Add/Dismiss per proposal and only an
