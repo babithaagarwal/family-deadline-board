@@ -53,10 +53,24 @@ const CATEGORIES: Category[] = ["school", "appointment", "bill", "coupon", "sign
 
 const VOICE_EXAMPLES = '"Bhajan Saturday 6:30pm" · "Dentist Dec 22 12:20" · "Add milk"';
 
+// Clean inline SVG mic in a colored circle (no emoji).
+function MicIcon() {
+  return (
+    <span className="mic-icon" aria-hidden="true">
+      <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor"
+        strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+        <rect x="9" y="2" width="6" height="12" rx="3" fill="currentColor" stroke="none" />
+        <path d="M5 10a7 7 0 0 0 14 0" />
+        <path d="M12 19v3" />
+      </svg>
+    </span>
+  );
+}
+
 function HowItWorks() {
   const steps: [string, string][] = [
     ["📸 Snap a notice", "Screenshot a school notice, invite, bill or coupon — AI reads the date for you."],
-    ["🎤 Say it", `Tap Say it and speak: ${VOICE_EXAMPLES}. Events save too.`],
+    ["Say it", `Tap Say it and speak: ${VOICE_EXAMPLES}. Events save too.`],
     ["✉️ Sync Gmail + Calendar", "Connect once and upcoming bills and events add themselves."],
     ["👨‍👩‍👧‍👦 Shared board", "Everything lands sorted by person, on every family phone."],
     ["🔔 Gentle nudge", "A reminder the day before and the morning of — no nagging."],
@@ -222,7 +236,7 @@ interface Draft {
 
 const emptyDraft = (): Draft => ({
   title: "", person: "Everyone", category: "school", date: iso(1), time: "",
-  location: "", amount: "", actionNeeded: "", assignedTo: "", sourceText: "",
+  location: "", amount: "", actionNeeded: "", assignedTo: "Everyone", sourceText: "",
 });
 
 // Keyword-heuristic fallback, used only when AI extraction is unavailable.
@@ -263,6 +277,7 @@ function draftFromExtraction(result: ExtractionDraft, imageUrl?: string): Draft 
     title: result.title ?? "", person, category, date, time,
     location: result.location ?? "", amount: result.amount ?? "",
     actionNeeded: result.actionNeeded ?? "",
+    assignedTo: "Everyone",
     sourceText: result.sourceText ?? "",
     imageUrl,
     confidence: typeof result.confidence === "number" ? result.confidence : undefined,
@@ -372,7 +387,9 @@ export default function App() {
   const shopFileRef = useRef<HTMLInputElement>(null);
   const [shopName, setShopName] = useState("");
   const [shopQty, setShopQty] = useState("");
-  const [shopBuyer, setShopBuyer] = useState<Person | "">("Everyone");
+  const [shopBuyer, setShopBuyer] = useState<Person>("Everyone");
+  const [checkDay, setCheckDay] = useState(6); // Saturday default
+  const [checkTime, setCheckTime] = useState("10:00");
   const [priceCheckId, setPriceCheckId] = useState<string>("");
   const [listening, setListening] = useState(false);
   const [voiceNote, setVoiceNote] = useState("");
@@ -606,7 +623,7 @@ export default function App() {
     [items, filter],
   );
   const selected = items.find(i => i.id === selectedId);
-  const needsOwner = items.filter(i => i.category !== "shopping" && !i.done && !i.assignedTo).length;
+  const needsOwner = items.filter(i => i.category !== "shopping" && !i.done && !i.assignedTo && i.person !== "Everyone").length;
   const shoppingItems = items.filter(i => i.category === "shopping");
   const shoppingOpen = shoppingItems.filter(i => !i.done).length;
 
@@ -676,7 +693,7 @@ export default function App() {
       id: `item-${Date.now()}`, title: toSave.title.trim(), person: toSave.person,
       category: toSave.category, date: toSave.date, time: toSave.time || undefined,
       location: toSave.location || undefined, amount: toSave.amount || undefined,
-      actionNeeded: toSave.actionNeeded || undefined, assignedTo: toSave.assignedTo,
+      actionNeeded: toSave.actionNeeded || undefined, assignedTo: toSave.assignedTo || "Everyone",
       done: false, sourceText: toSave.sourceText || undefined,
     };
     let saved = localItem;
@@ -689,7 +706,7 @@ export default function App() {
           date: localItem.date || undefined, time: timeForApi(toSave.time),
           location: localItem.location, amount: localItem.amount,
           actionNeeded: localItem.actionNeeded,
-          assignedTo: localItem.assignedTo || undefined,
+          assignedTo: localItem.assignedTo || "Everyone",
           done: false, sourceText: localItem.sourceText,
         });
         saved = toBoardItem(created);
@@ -711,7 +728,7 @@ export default function App() {
     } else {
       setUndoItemId("");
       setToast(synced
-        ? (toSave.assignedTo ? `Saved — assigned to ${toSave.assignedTo}` : "Saved to the board")
+        ? `Saved — assigned to ${toSave.assignedTo || "Everyone"}`
         : "Saved on this phone (offline — will need re-adding when back online)");
     }
   }
@@ -795,6 +812,7 @@ export default function App() {
             title: d.title, person: d.person, category: d.category, date: d.date,
             time: timeForApi(d.time), location: d.location || undefined,
             amount: d.amount || undefined, actionNeeded: d.actionNeeded || undefined,
+            assignedTo: "Everyone",
             done: false, sourceText: d.sourceText || undefined,
           });
           const item = toBoardItem(created);
@@ -846,6 +864,7 @@ export default function App() {
         title: d.title, person: d.person, category: d.category, date: d.date,
         time: timeForApi(d.time), location: d.location || undefined,
         amount: d.amount || undefined, actionNeeded: d.actionNeeded || undefined,
+        assignedTo: "Everyone",
         done: false, sourceText: d.sourceText || undefined,
       });
       const item = toBoardItem(created);
@@ -893,24 +912,31 @@ export default function App() {
     }, true);
   }
 
-  // Weekly nudge to check what's finished: a dated shopping item due
-  // next Saturday 10am, so existing day-before + morning-of email/push
-  // reminders fire. No duplicate if one is already open.
+  // Nudge to check what's finished: a dated shopping item on the
+  // chosen day/time, so existing day-before + morning-of email/push
+  // reminders fire. Duplicate-safe for the same day/time.
+  const CHECK_DAYS: [number, string][] = [[1, "Mon"], [2, "Tue"], [3, "Wed"], [4, "Thu"], [5, "Fri"], [6, "Sat"], [0, "Sun"]];
+  const CHECK_TIMES: [string, string][] = [["08:00", "8am"], ["09:00", "9am"], ["10:00", "10am"], ["18:00", "6pm"]];
+  const checkDayLabel = CHECK_DAYS.find(([d]) => d === checkDay)?.[1] ?? "Sat";
+  const checkTimeLabel = CHECK_TIMES.find(([t]) => t === checkTime)?.[1] ?? "10am";
+
   async function addWeeklyCheck() {
+    const now = new Date();
+    let offset = (checkDay - now.getDay() + 7) % 7;
+    const [h, m] = checkTime.split(":").map(Number);
+    if (offset === 0 && (now.getHours() > h || (now.getHours() === h && now.getMinutes() >= m))) offset = 7;
+    const date = iso(offset);
     const existing = items.find(i => i.category === "shopping" && !i.done
-      && i.title === "Check what's finished at home" && i.date >= iso(0));
+      && i.title === "Check what's finished at home" && i.date === date && i.time === checkTime);
     if (existing) {
-      setToast(`Already set ✓ ${prettyDate(existing.date)} 10:00 — reminder day before + morning of`);
+      setToast(`Already set ✓ ${prettyDate(existing.date)} ${checkTimeLabel}`);
       return;
     }
-    const now = new Date();
-    let offset = (6 - now.getDay() + 7) % 7; // days until Saturday
-    if (offset === 0 && now.getHours() >= 10) offset = 7;
     await saveDraft({
       ...emptyDraft(), title: "Check what's finished at home",
-      person: "Everyone", category: "shopping", date: iso(offset),
-      time: "10:00", actionNeeded: "Check kitchen & bathroom — add finished items to the shopping list",
-      assignedTo: "Everyone", sourceText: "Weekly shopping check",
+      person: "Everyone", category: "shopping", date,
+      time: checkTime, actionNeeded: "Check what's finished — add it to the shopping list",
+      assignedTo: "Everyone", sourceText: "Shopping check reminder",
     }, true);
   }
 
@@ -944,6 +970,21 @@ export default function App() {
         : `Shopping list: ${open.map(i => i.title).join(", ")}.`;
       setVoiceNote(text); setToast(text); speak(text);
       setScreen("shopping");
+      return;
+    }
+    // "Add milk to buy tomorrow" auto-adds to shopping, assigned
+    // Everyone — no confirm screen, no owner picking.
+    const shopMatch = lower.match(/^(?:please\s+)?add\s+(.+?)(?:\s+to\s+(?:buy|the shopping list|shopping))?(?:\s+(tomorrow|today))?\.?$/);
+    const shopItem = shopMatch?.[1]?.trim();
+    if (shopItem && (/\b(buy|shopping|groceries)\b/.test(lower)
+      || /^(milk|eggs|bread|rice|dal|oil|soap|detergent|curd|onions|potatoes|toilet paper)\b/.test(shopItem))) {
+      const title = shopItem.charAt(0).toUpperCase() + shopItem.slice(1);
+      await saveDraft({
+        ...emptyDraft(), title, person: "Everyone", category: "shopping",
+        date: shopMatch?.[2] === "tomorrow" ? iso(1) : "",
+        actionNeeded: "Buy", assignedTo: "Everyone",
+        sourceText: `Voice: "${transcript}"`,
+      }, true);
       return;
     }
     setExtracting(true); setExtractNote("");
@@ -988,8 +1029,8 @@ export default function App() {
   }
 
   const voiceButton = (
-    <button className="primary big-btn" disabled={listening || extracting} onClick={startVoice}>
-      {listening ? "🎤 Listening…" : "🎤 Say it"}
+    <button className="primary big-btn voice-btn" disabled={listening || extracting} onClick={startVoice}>
+      <MicIcon /> {listening ? "Listening…" : "Say it"}
     </button>
   );
 
@@ -1016,8 +1057,7 @@ export default function App() {
       <div className="row">
         <label>Amount<input value={draft.amount} onChange={e => setDraft({ ...draft, amount: e.target.value })} placeholder="$" /></label>
         <label>Assign to
-          <select value={draft.assignedTo} onChange={e => setDraft({ ...draft, assignedTo: e.target.value as Person | "" })}>
-            <option value="">Needs owner</option>
+          <select value={draft.assignedTo || "Everyone"} onChange={e => setDraft({ ...draft, assignedTo: e.target.value as Person })}>
             {PEOPLE.map(p => <option key={p}>{p}</option>)}
           </select>
         </label>
@@ -1095,44 +1135,44 @@ export default function App() {
       <header className="topbar">
         <div>
           <h1>SnapNudge</h1>
-          <p className="subtitle">{needsOwner > 0 ? `${needsOwner} need${needsOwner === 1 ? "s" : ""} an owner` : "Everything has an owner ✓"}</p>
+          <p className="subtitle">
+            <span className={online ? "sync-dot ok" : "sync-dot"} aria-hidden="true" />
+            {online === null || syncing ? "Syncing…" : online ? `Synced${familyName ? ` · ${familyName}` : ""}` : "Reconnecting…"}
+            {needsOwner > 0 ? ` · ${needsOwner} need${needsOwner === 1 ? "s" : ""} an owner` : ""}
+          </p>
         </div>
         <button className="ghost" onClick={() => { setScreen("family"); void refreshPushState(); }}>Family</button>
       </header>
-
-      <div className={online === false && syncFailures >= 4 ? "sync-note offline" : "sync-note"} role="status">
-        {online === null || syncing
-          ? "⏳ Waking up the board… syncing"
-          : online
-            ? `✓ Synced${familyName ? ` · ${familyName}` : ""} — assignments show on every phone`
-            : syncFailures < 4
-              ? "⏳ Reconnecting — the board is waking up (can take ~30–60s). Retrying automatically, no need to tap Refresh."
-              : "⚠️ Can't reach the board — showing this phone's copy. Check your connection; still retrying automatically."}
-        <button className="link" onClick={() => { setSyncFailures(0); void refreshItems(familyId); }}>Refresh</button>
-      </div>
+      {online === false && (
+        <p className="reconnect-note" role="status">
+          {syncFailures < 4
+            ? "Reconnecting — board is waking up, retrying automatically."
+            : "Can't reach the board — showing this phone's copy, still retrying."}
+          <button className="link" onClick={() => { setSyncFailures(0); void refreshItems(familyId); }}>Refresh</button>
+        </p>
+      )}
 
       {screen === "board" && (
         <>
           <section className="upload-card">
-            <div className="upload-title">Add in seconds — snap it or say it</div>
-            <p>Screenshot a school notice, invite, bill or coupon — or just say the event. Confident reads add themselves with a reminder.</p>
+            <div className="upload-title">Add in seconds</div>
             <div className="row">
               <button className="primary big-btn" disabled={extracting} onClick={() => fileRef.current?.click()}>
-                {extracting ? "Reading your notice…" : "📸 Upload photo"}
+                {extracting ? "Reading…" : "📸 Snap it"}
               </button>
               {voiceButton}
             </div>
-            <p className="note">🎤 Try: {VOICE_EXAMPLES} — or ask "what's due today".</p>
-            <div className="row" style={{ marginTop: 10 }}>
-              <button onClick={() => setScreen("add")}>Paste / manual add</button>
-              <button onClick={() => setScreen("shopping")}>
-                🛒 Shopping{shoppingOpen > 0 ? ` (${shoppingOpen})` : ""}
-              </button>
+            <p className="note example-line">Try: "Bhajan Saturday 6:30pm" · "Add milk"</p>
+            <div className="add-links">
+              <button className="link" onClick={() => setScreen("add")}>Paste</button>
+              <span aria-hidden="true">·</span>
+              <button className="link" onClick={() => setScreen("shopping")}>🛒 Shopping{shoppingOpen > 0 ? ` (${shoppingOpen})` : ""}</button>
+              <span aria-hidden="true">·</span>
+              <button className="link" onClick={() => setScreen("automatic")}>Connect Gmail/Calendar</button>
             </div>
             {voiceNote && <p className="note" role="status">{voiceNote}</p>}
             <input ref={fileRef} type="file" accept="image/*" hidden onChange={e => void onPhoto(e.target.files?.[0])} />
-            <p className="note">Your photo is sent to our AI service only to read the date and reminder.</p>
-            <button className="link" onClick={() => setScreen("automatic")}>Prefer automatic? Connect Gmail &amp; Google Calendar</button>
+            <p className="tiny-note">Photos are read by AI only to find the date.</p>
           </section>
 
           <nav className="chips" aria-label="Filter by person">
@@ -1156,8 +1196,8 @@ export default function App() {
                       <span className="meta">{item.person} · {prettyDate(item.date)}{item.time ? ` · ${item.time}` : ""}{item.amount ? ` · ${item.amount}` : ""}</span>
                       {item.actionNeeded && <span className="meta">{item.actionNeeded}</span>}
                     </div>
-                    {item.assignedTo
-                      ? <span className="badge assigned">✓ {item.assignedTo}</span>
+                    {item.assignedTo || item.person === "Everyone"
+                      ? <span className="badge assigned">✓ {item.assignedTo || "Everyone"}</span>
                       : <span className="badge needs">Needs owner</span>}
                   </article>
                 ))}
@@ -1181,7 +1221,7 @@ export default function App() {
             <p className="note">Your photo is sent to our AI service only to read the date and reminder.</p>
           </div>
           <div className="upload-card">
-            <div className="upload-title">🎤 Voice command</div>
+            <div className="upload-title voice-title"><MicIcon /> Voice command</div>
             <p>Say {VOICE_EXAMPLES} — or ask "what's due today".</p>
             {voiceButton}
             {voiceNote && <p className="note" role="status">{voiceNote}</p>}
@@ -1263,12 +1303,9 @@ export default function App() {
         <section>
           <button className="link" onClick={() => setScreen("board")}>← Board</button>
           <h2>🛒 Shopping</h2>
-          <p className="note">Shared list for the whole household — when something finishes at home, add it here so whoever shops next sees it. No date needed; it stays until checked off.</p>
-
           <div className="upload-card">
-            <div className="upload-title">Finished at home? Quick add</div>
-            <p>Tap a usual — bought items join these chips, so it learns your household.</p>
-            <div className="chips">
+            <div className="upload-title">Finished at home? Tap to add</div>
+            <div className="chips compact">
               {frequentChips.map(name => (
                 <button key={name} className="chip" onClick={() => void quickAddShopping(name)}>
                   + {name}
@@ -1280,35 +1317,44 @@ export default function App() {
                 placeholder="Item, e.g. Milk" aria-label="Shopping item"
                 onKeyDown={e => { if (e.key === "Enter") void addShoppingItem(); }} />
               <input value={shopQty} onChange={e => setShopQty(e.target.value)}
-                placeholder="Qty" aria-label="Quantity" style={{ maxWidth: 90 }} />
+                placeholder="Qty" aria-label="Quantity" style={{ maxWidth: 80 }} />
             </div>
-            <div className="row" style={{ marginTop: 10 }}>
-              <label>Who buys
-                <select value={shopBuyer} onChange={e => setShopBuyer(e.target.value as Person | "")}>
-                  <option value="">Needs buyer</option>
+            <div className="row shop-add-row">
+              <label className="shop-buyer">Who buys
+                <select value={shopBuyer} onChange={e => setShopBuyer(e.target.value as Person)}>
                   {PEOPLE.map(person => <option key={person}>{person}</option>)}
                 </select>
               </label>
               <button className="primary" onClick={() => void addShoppingItem()}>Add to list</button>
             </div>
-            <div className="row" style={{ marginTop: 10 }}>
+            <div className="row">
               <button disabled={extracting} onClick={() => shopFileRef.current?.click()}>
-                {extracting ? "Reading…" : "📸 Snap empty item / receipt"}
+                {extracting ? "Reading…" : "📸 Snap empty item"}
               </button>
               {voiceButton}
             </div>
             <input ref={shopFileRef} type="file" accept="image/*" hidden
               onChange={e => void onPhoto(e.target.files?.[0], "shopping")} />
-            <p className="note">Photo of an empty packet/bottle or a receipt — AI reads the item. Or say "add milk". Your photo is sent to our AI service only to read the item.</p>
+            <p className="tiny-note">Or say "add milk". Photos are read by AI only to find the item.</p>
             {voiceNote && <p className="note" role="status">{voiceNote}</p>}
           </div>
 
           <div className="connect-card">
-            <div><strong>🔔 Remind me to check</strong>
-              <p>Weekly nudge every Saturday 10am to check what's finished at home (reminder Friday + Saturday morning, email + push). Tap again after it's done to set the next week.</p>
+            <strong>🔔 Remind me to check what's finished</strong>
+            <div className="chips compact" aria-label="Reminder day">
+              {CHECK_DAYS.map(([day, label]) => (
+                <button key={label} className={checkDay === day ? "chip active" : "chip"}
+                  onClick={() => setCheckDay(day)}>{label}</button>
+              ))}
+            </div>
+            <div className="chips compact" aria-label="Reminder time">
+              {CHECK_TIMES.map(([time, label]) => (
+                <button key={time} className={checkTime === time ? "chip active" : "chip"}
+                  onClick={() => setCheckTime(time)}>{label}</button>
+              ))}
             </div>
             <button className="primary" onClick={() => void addWeeklyCheck()}>
-              Remind me to check — Saturdays 10am
+              Remind me — {checkDayLabel}s {checkTimeLabel}
             </button>
           </div>
 
@@ -1319,7 +1365,7 @@ export default function App() {
                 <strong>{item.title}</strong>
                 <span className="meta">
                   {item.date ? `🗓 ${prettyDate(item.date)}${item.time ? ` · ${item.time}` : ""} · ` : ""}
-                  {item.assignedTo ? `Buyer: ${item.assignedTo}` : "Needs buyer"}
+                  {`Buyer: ${item.assignedTo || "Everyone"}`}
                   {item.location ? ` · 📍 ${item.location}` : ""}
                   {item.amount ? ` · ${item.amount}` : ""}
                 </span>
@@ -1327,9 +1373,8 @@ export default function App() {
               </div>
               <div className="proposal-actions">
                 <button className="primary" onClick={() => void toggleDone(item, true)}>✓ Bought</button>
-                <select aria-label={`Buyer for ${item.title}`} value={item.assignedTo ?? ""}
-                  onChange={e => { if (e.target.value) void assignOwner(item, e.target.value as Person); }}>
-                  <option value="">Buyer…</option>
+                <select aria-label={`Buyer for ${item.title}`} value={item.assignedTo || "Everyone"}
+                  onChange={e => void assignOwner(item, e.target.value as Person)}>
                   {PEOPLE.map(person => <option key={person}>{person}</option>)}
                 </select>
                 <button onClick={() => void removeItem(item, true)}>Delete</button>

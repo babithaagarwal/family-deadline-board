@@ -44,11 +44,13 @@ label.source-toggle input { width: auto; padding: 0; }
   padding: 12px 18px; border-radius: 999px; box-shadow: 0 8px 24px rgba(0,0,0,.25); max-width: 92vw; text-align: center; }
 .toast-undo { margin-left: 10px; background: transparent; color: #7dd3fc; border: none; font-weight: 700; cursor: pointer; padding: 2px 4px; }
 details { margin-top: 14px; color: #3c4a6b; }
-.sync-note { display: flex; justify-content: space-between; align-items: center; gap: 10px;
-  background: #e7f6ec; color: #166534; border: 1px solid #bbdfc6; border-radius: 12px;
-  padding: 8px 12px; font-size: 13px; margin-top: 10px; }
-.sync-note.offline { background: #fff7e6; color: #92400e; border-color: #f3ddae; }
-.sync-note .link { padding: 0; font-size: 13px; }
+.sync-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%;
+  background: #f59e0b; margin-right: 6px; vertical-align: 1px; }
+.sync-dot.ok { background: #22c55e; }
+.reconnect-note { display: flex; justify-content: space-between; align-items: center; gap: 10px;
+  background: #fff7e6; color: #92400e; border: 1px solid #f3ddae; border-radius: 12px;
+  padding: 8px 12px; font-size: 13px; margin: 10px 0 0; }
+.reconnect-note .link { padding: 0; font-size: 13px; }
 .start-card { background: #fff; border: 1px solid #e3e8f4; border-radius: 16px; padding: 16px; margin: 14px 0; }
 .start-card h2 { margin-top: 0; }
 .error { color: #b91c1c; font-size: 14px; }
@@ -95,3 +97,19 @@ button.big-btn { padding: 14px 16px; font-size: 17px; font-weight: 700; border-r
   padding: 12px 14px; margin: 0 0 12px; }
 .how-details summary { font-weight: 700; cursor: pointer; font-size: 16px; }
 .how-details .how-steps { margin-top: 12px; }
+
+/* Simplified add card, mic icon, compact shopping */
+.mic-icon { display: inline-grid; place-items: center; width: 34px; height: 34px;
+  border-radius: 50%; background: #fff; color: #2563eb; flex: none; }
+button.voice-btn { display: inline-flex; align-items: center; justify-content: center; gap: 10px; }
+.voice-title { display: flex; align-items: center; gap: 8px; }
+.voice-title .mic-icon { background: #2563eb; color: #fff; width: 30px; height: 30px; }
+.add-links { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 4px; color: #5b6478; }
+.add-links .link { padding: 4px 0; font-weight: 600; }
+.example-line { margin: 10px 0 2px; }
+.tiny-note { color: #8a93a8; font-size: 12px; margin: 8px 0 0; }
+.chips.compact { gap: 6px; margin: 8px 0; }
+.chips.compact .chip { padding: 6px 11px; font-size: 14px; }
+.shop-add-row { align-items: end; margin: 10px 0; }
+label.shop-buyer { font-size: 13px; gap: 4px; }
+label.shop-buyer select { padding: 9px; }
