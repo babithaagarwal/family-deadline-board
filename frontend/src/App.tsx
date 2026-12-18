@@ -167,6 +167,26 @@ function dedupeKey(title: string, date: string): string {
   return `${normalized}|${date}`;
 }
 
+// Price-check search term: shopping title with quantity stripped
+// ("Milk × 2" / "Eggs x 12" / "2 x Rice" -> just the product).
+function priceSearchTerm(title: string): string {
+  return title
+    .replace(/^\d+\s*[×x]\s*/i, "")
+    .replace(/\s*[×x]\s*[\d.,]+\s*(?:pack|ct|count|lb|lbs|oz|gal|gallon|gallons)?\s*$/i, "")
+    .replace(/\s*\(\s*(?:qty|quantity)?\s*:?\s*[\d.,]+\s*\)\s*$/i, "")
+    .trim() || title.trim();
+}
+
+function priceCheckLinks(title: string): { label: string; href: string }[] {
+  const q = encodeURIComponent(priceSearchTerm(title));
+  return [
+    { label: "Google Shopping", href: `https://www.google.com/search?tbm=shop&q=${q}` },
+    { label: "Walmart", href: `https://www.walmart.com/search?q=${q}` },
+    { label: "Target", href: `https://www.target.com/s?searchTerm=${q}` },
+    { label: "Amazon", href: `https://www.amazon.com/s?k=${q}` },
+  ];
+}
+
 interface SyncAddedItem { item: BoardItem; source: GoogleSource; }
 
 interface Draft {
@@ -330,6 +350,7 @@ export default function App() {
   const [shopName, setShopName] = useState("");
   const [shopQty, setShopQty] = useState("");
   const [shopBuyer, setShopBuyer] = useState<Person | "">("Everyone");
+  const [priceCheckId, setPriceCheckId] = useState<string>("");
   const [listening, setListening] = useState(false);
   const [voiceNote, setVoiceNote] = useState("");
 
@@ -1286,6 +1307,24 @@ export default function App() {
                 </select>
                 <button onClick={() => void removeItem(item, true)}>Delete</button>
               </div>
+              {item.title !== "Check what's finished at home" && (
+                <button className="wide" aria-expanded={priceCheckId === item.id}
+                  onClick={() => setPriceCheckId(priceCheckId === item.id ? "" : item.id)}>
+                  🔎 Find best price
+                </button>
+              )}
+              {priceCheckId === item.id && (
+                <div className="price-sheet">
+                  <p className="note">Compare price, delivery and pickup for “{priceSearchTerm(item.title)}” — each opens in a new tab:</p>
+                  <div className="price-links">
+                    {priceCheckLinks(item.title).map(link => (
+                      <a key={link.label} href={link.href} target="_blank" rel="noopener noreferrer">
+                        {link.label} ↗
+                      </a>
+                    ))}
+                  </div>
+                </div>
+              )}
             </article>
           ))}
           {shoppingOpen === 0 && <p className="empty">Nothing to buy ✓ Add what finished above.</p>}

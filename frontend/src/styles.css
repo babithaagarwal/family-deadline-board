@@ -73,3 +73,12 @@ img, input, select, textarea, button { max-width: 100%; }
 .card.proposal-card .card-main { min-width: 0; }
 .proposal-actions { display: flex; gap: 10px; margin-top: 10px; }
 .proposal-actions button { flex: 1; min-width: 96px; white-space: nowrap; }
+
+/* Find best price sheet on shopping items */
+.price-sheet { margin-top: 10px; background: #f6f7fb; border: 1px solid #e3e8f4;
+  border-radius: 12px; padding: 12px; }
+.price-sheet p { margin: 0 0 10px; }
+.price-links { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.price-links a { display: block; text-align: center; padding: 10px 12px;
+  border: 1px solid #c9d2e8; border-radius: 12px; background: #fff;
+  color: #2563eb; font-weight: 600; text-decoration: none; }
