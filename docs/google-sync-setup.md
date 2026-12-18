@@ -27,7 +27,7 @@ Add/Dismiss confirm card.
 
 1. **APIs & Services → OAuth consent screen**.
 2. User type: **External** → Create.
-3. App name: `Family Board`. User support email:
+3. App name: `SnapNudge`. User support email:
    lr.babitha@gmail.com. Developer contact email: lr.babitha@gmail.com.
    Save and continue.
 4. Scopes: **Add or remove scopes** → add

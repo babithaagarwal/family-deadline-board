@@ -16,7 +16,7 @@ on Dec 18, 2026.
 4. Wait for Resend to show the domain as Verified (usually minutes).
 5. Render -> Web Service family-deadline-board-api -> Environment:
    set MAIL_FROM to an address on the domain, e.g.
-   Family Board <hello@yourdomain.com>
+   SnapNudge <hello@yourdomain.com>
    (RESEND_API_KEY is already set; do not commit it to git.)
 6. Save env vars; Render redeploys automatically.
 7. Test: create a test family with a NON-owner recovery email,
