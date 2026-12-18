@@ -609,7 +609,62 @@ async function readMemberPhoto(file: File): Promise<string> {
 }
 
 export default function App() {
-  const [screen, setScreen] = useState<Screen>("board");
+  const [screen, setScreenState] = useState<Screen>("board");
+  const screenRef = useRef<Screen>("board");
+  const navDepthRef = useRef(0);
+
+  // In-app back navigation: every screen change pushes a history entry,
+  // so Android's system back button and iPhone's swipe-back return to
+  // the previous SnapNudge screen instead of closing the app. Only at
+  // the Board (depth 0) does back leave the app. Bottom-nav active
+  // state follows `screen`, so it stays in sync on back/forward too.
+  function showScreen(next: Screen) {
+    screenRef.current = next;
+    setScreenState(next);
+  }
+  // Forward navigation (bottom nav, pills, item tap, confirm, …).
+  function setScreen(next: Screen) {
+    if (next === screenRef.current) return;
+    navDepthRef.current += 1;
+    window.history.pushState(
+      { snapScreen: next, snapDepth: navDepthRef.current }, "");
+    showScreen(next);
+    window.scrollTo(0, 0);
+  }
+  // Finishing a flow (saved, discarded, deleted, log in/out) replaces
+  // the current entry instead of stacking, so back doesn't return to a
+  // completed form.
+  function replaceScreen(next: Screen) {
+    window.history.replaceState(
+      { snapScreen: next, snapDepth: navDepthRef.current }, "");
+    showScreen(next);
+    window.scrollTo(0, 0);
+  }
+  // "← Board" links unwind the whole in-app stack to the Board entry.
+  function goBoard() {
+    if (screenRef.current === "board") return;
+    if (navDepthRef.current > 0) window.history.go(-navDepthRef.current);
+    else replaceScreen("board");
+  }
+  useEffect(() => {
+    // Seed the entry the app loaded on as the Board (depth 0), keeping
+    // any query string (e.g. ?google=connected) for the effect below.
+    if (!window.history.state?.snapScreen) {
+      window.history.replaceState(
+        { snapScreen: screenRef.current, snapDepth: 0 }, "",
+        window.location.pathname + window.location.search);
+    } else {
+      navDepthRef.current = window.history.state.snapDepth ?? 0;
+      showScreen(window.history.state.snapScreen);
+    }
+    const onPopState = (e: PopStateEvent) => {
+      const state = e.state as { snapScreen?: Screen; snapDepth?: number } | null;
+      navDepthRef.current = state?.snapDepth ?? 0;
+      showScreen(state?.snapScreen ?? "board");
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, []);
   const [familyId, setFamilyId] = useState<string>(() => localStorage.getItem(FAMILY_ID_KEY) ?? "");
   const [inviteCode, setInviteCode] = useState<string>(() => localStorage.getItem(INVITE_CODE_KEY) ?? "");
   const [familyName, setFamilyName] = useState<string>(() => localStorage.getItem(FAMILY_NAME_KEY) ?? "");
@@ -721,7 +776,8 @@ export default function App() {
     const params = new URLSearchParams(window.location.search);
     const google = params.get("google");
     if (!google) return;
-    window.history.replaceState({}, "", window.location.pathname);
+    navDepthRef.current = 0;
+    window.history.replaceState({ snapScreen: "board", snapDepth: 0 }, "", window.location.pathname);
     if (google === "connected") {
       setGoogleConnected(true);
       setScreen("automatic");
@@ -802,7 +858,7 @@ export default function App() {
     setInviteCode(code); setFamilyName(name); setOnline(null); setItems([]);
     setMembers(familyMembers); setFilter("All");
     setMemberPhotos({});
-    setFamilyId(id); setScreen("board");
+    setFamilyId(id); replaceScreen("board");
   }
 
   async function handleCreateFamily() {
@@ -999,6 +1055,7 @@ export default function App() {
         : [{ original: "", name: "" }]);
       setMembersError("");
     }
+    if (screen === "settings") void refreshPushState();
     // Only on entering Menu — a background refresh must not wipe edits.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [screen]);
@@ -1061,7 +1118,7 @@ export default function App() {
     localStorage.removeItem(INVITE_CODE_KEY);
     localStorage.removeItem(FAMILY_NAME_KEY);
     setFamilyId(""); setInviteCode(""); setFamilyName("");
-    setItems([]); setMemberPhotos({}); setMembers([]); setFilter("All"); setOnline(null); setScreen("board");
+    setItems([]); setMemberPhotos({}); setMembers([]); setFilter("All"); setOnline(null); replaceScreen("board");
   }
   useEffect(() => {
     localStorage.setItem(SYNC_KEY, JSON.stringify({
@@ -1175,7 +1232,15 @@ export default function App() {
     }
     setItems(prev => [...prev, saved]);
     setDraft(emptyDraft()); setPasteText(""); setExtractNote("");
-    setScreen(saved.category === "shopping" ? "shopping" : "board");
+    // From confirm, replace it (back skips the finished form); an
+    // auto-save that lands on a different screen pushes, so back
+    // returns to where the photo/voice started.
+    const landing = saved.category === "shopping" ? "shopping" : "board";
+    if (screenRef.current === "confirm" || screenRef.current === landing) {
+      replaceScreen(landing);
+    } else {
+      setScreen(landing);
+    }
     if (auto && synced) {
       setUndoItemId(saved.id);
       setToast(saved.category === "shopping"
@@ -1219,7 +1284,7 @@ export default function App() {
 
   async function toggleDone(item: BoardItem, stay = false) {
     updateItem(item.id, { done: !item.done });
-    if (!stay) setScreen("board");
+    if (!stay) replaceScreen("board");
     if (!isUuid(item.id)) return;
     try { updateItem(item.id, toBoardItem(await toggleDoneItem(item.id))); setOnline(true); }
     catch { setOnline(false); }
@@ -1227,7 +1292,7 @@ export default function App() {
 
   async function removeItem(item: BoardItem, stay = false) {
     setItems(prev => prev.filter(i => i.id !== item.id));
-    if (!stay) setScreen("board");
+    if (!stay) replaceScreen("board");
     setToast("Deleted");
     if (!isUuid(item.id)) return;
     try { await apiDeleteItem(item.id); setOnline(true); }
@@ -1845,7 +1910,7 @@ export default function App() {
 
       {screen === "add" && (
         <section>
-          <button className="link" onClick={() => setScreen("board")}>← Board</button>
+          <button className="link" onClick={goBoard}>← Board</button>
           <h2>Add to the board</h2>
           <div className="upload-card">
             <div className="upload-title">📸 Screenshot or photo</div>
@@ -1877,7 +1942,7 @@ export default function App() {
 
       {screen === "confirm" && (
         <section>
-          <button className="link" onClick={() => setScreen("board")}>← Board</button>
+          <button className="link" onClick={goBoard}>← Board</button>
           <h2>Confirm details</h2>
           {extracting ? (
             <p className="note" role="status">⏳ Reading your notice…</p>
@@ -1899,13 +1964,13 @@ export default function App() {
           <button className="primary wide" disabled={extracting} onClick={() => void saveDraft()}>
             {extracting ? "Reading your notice…" : "Save to board"}
           </button>
-          <button className="wide" onClick={() => { setDraft(emptyDraft()); setExtractNote(""); setScreen("board"); }}>Discard</button>
+          <button className="wide" onClick={() => { setDraft(emptyDraft()); setExtractNote(""); replaceScreen("board"); }}>Discard</button>
         </section>
       )}
 
       {screen === "item" && selected && (
         <section>
-          <button className="link" onClick={() => setScreen("board")}>← Board</button>
+          <button className="link" onClick={goBoard}>← Board</button>
           <h2>{selected.title}</h2>
           <p className="meta big">{selected.person} · {selected.category} · {prettyDate(selected.date)}{selected.time ? ` · ${selected.time}` : ""}</p>
           {selected.location && <p className="meta big">📍 {selected.location}</p>}
@@ -2062,6 +2127,9 @@ export default function App() {
               </button>
             </div>
           )}
+          {shoppingBought.length > 0 && (
+            <p className="note bought-note">Bought items auto-delete after 1 day.</p>
+          )}
           {boughtOpen && (
           <div className="shop-list">
           {shoppingBought.map(item => (
@@ -2085,7 +2153,7 @@ export default function App() {
 
       {screen === "automatic" && (
         <section>
-          <button className="link" onClick={() => setScreen("board")}>← Board</button>
+          <button className="link" onClick={goBoard}>← Board</button>
           <h2>Automatic sync</h2>
           <p className="note">Pick <strong>Gmail only, Calendar only, or both</strong> — read-only, and Google only asks for what you tick. Items with a title and date <strong>auto-save to the board</strong> (duplicates skipped) with Undo; anything missing a title or date waits below for Add or Dismiss.</p>
           <div className="connect-card">
@@ -2171,7 +2239,7 @@ export default function App() {
 
       {screen === "menu" && (
         <section>
-          <button className="link" onClick={() => setScreen("board")}>← Board</button>
+          <button className="link" onClick={goBoard}>← Board</button>
           <h2>Menu</h2>
           <div className="menu-list">
             <button className="menu-row" onClick={() => setScreen("shopping")}>
@@ -2257,7 +2325,7 @@ export default function App() {
 
       {screen === "settings" && (
         <section>
-          <button className="link" onClick={() => setScreen("board")}>← Board</button>
+          <button className="link" onClick={goBoard}>← Board</button>
           <h2>Settings</h2>
 
           <section className="settings-card">
@@ -2333,7 +2401,7 @@ export default function App() {
         <button className={screen === "menu" || screen === "automatic" ? "nav-btn active" : "nav-btn"}
           onClick={() => setScreen("menu")}><span className="nav-icon">☰</span>Menu</button>
         <button className={screen === "settings" ? "nav-btn active" : "nav-btn"}
-          onClick={() => { setScreen("settings"); void refreshPushState(); }}><span className="nav-icon">⚙️</span>Settings</button>
+          onClick={() => setScreen("settings")}><span className="nav-icon">⚙️</span>Settings</button>
       </nav>
       {toast && (
         <div className="toast" role="status">
