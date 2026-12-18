@@ -6,7 +6,7 @@ A family-shared board for dates and reminders. Screenshot or photo a school noti
 appointment, invite, or coupon — confident reads land on one
 shared board sorted by person — with owners and reminders both parents can see.
 
-**Live app:** https://family-deadline-board.vercel.app/
+**Live app:** https://snapnudge.vercel.app/
 **API:** https://family-deadline-board-api.onrender.com
 
 ## Why
