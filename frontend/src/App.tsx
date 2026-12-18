@@ -31,13 +31,17 @@ interface BoardItem {
 // Web Speech API (Chrome/Edge/Android; iOS Safari support is spotty —
 // the mic button explains when it's unavailable).
 interface SpeechRecognitionResultLike { 0: { transcript: string }; isFinal: boolean; }
-interface SpeechRecognitionEventLike { results: ArrayLike<SpeechRecognitionResultLike>; }
+interface SpeechRecognitionEventLike {
+  results: ArrayLike<SpeechRecognitionResultLike>;
+  resultIndex?: number;
+}
+interface SpeechRecognitionErrorLike { error?: string; }
 interface SpeechRecognitionLike {
-  lang: string; interimResults: boolean; maxAlternatives: number;
+  lang: string; interimResults: boolean; continuous: boolean; maxAlternatives: number;
   onresult: ((e: SpeechRecognitionEventLike) => void) | null;
-  onerror: (() => void) | null;
+  onerror: ((e: SpeechRecognitionErrorLike) => void) | null;
   onend: (() => void) | null;
-  start: () => void; stop: () => void;
+  start: () => void; stop: () => void; abort: () => void;
 }
 type SpeechRecognitionCtor = new () => SpeechRecognitionLike;
 function speechRecognitionCtor(): SpeechRecognitionCtor | undefined {
@@ -70,9 +74,9 @@ function PersonAvatar({ name, small }: { name: string; small?: boolean }) {
 const VOICE_EXAMPLES = '"Dentist tomorrow 3pm" · "Add milk"';
 
 // Clean inline SVG mic in a colored circle (no emoji).
-function MicIcon() {
+function MicIcon({ pulsing = false }: { pulsing?: boolean }) {
   return (
-    <span className="mic-icon" aria-hidden="true">
+    <span className={pulsing ? "mic-icon pulsing" : "mic-icon"} aria-hidden="true">
       <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor"
         strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
         <rect x="9" y="2" width="6" height="12" rx="3" fill="currentColor" stroke="none" />
@@ -409,7 +413,18 @@ export default function App() {
   const [checkTime, setCheckTime] = useState("10:00");
   const [priceCheckId, setPriceCheckId] = useState<string>("");
   const [listening, setListening] = useState(false);
+  const [voiceStopping, setVoiceStopping] = useState(false);
+  const [voiceTranscript, setVoiceTranscript] = useState("");
   const [voiceNote, setVoiceNote] = useState("");
+  const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
+  const finalTranscriptRef = useRef("");
+  const interimTranscriptRef = useRef("");
+
+  // Don't leave the microphone running if the app unmounts.
+  useEffect(() => () => {
+    recognitionRef.current?.abort();
+    recognitionRef.current = null;
+  }, []);
 
   // Returning from Google consent: /?google=connected|error
   useEffect(() => {
@@ -1015,7 +1030,13 @@ export default function App() {
     } finally { setExtracting(false); }
   }
 
+  function combinedVoiceTranscript() {
+    return `${finalTranscriptRef.current} ${interimTranscriptRef.current}`
+      .replace(/\s+/g, " ").trim();
+  }
+
   function startVoice() {
+    if (recognitionRef.current) return;
     const Ctor = speechRecognitionCtor();
     if (!Ctor) {
       setVoiceNote("Voice isn't supported in this browser. On iPhone, Safari voice recognition is limited — try Chrome, or use photo/paste add. You can still type below.");
@@ -1025,29 +1046,114 @@ export default function App() {
     try {
       const rec = new Ctor();
       rec.lang = "en-US";
-      rec.interimResults = false;
+      rec.interimResults = true;
+      rec.continuous = true;
       rec.maxAlternatives = 1;
+      finalTranscriptRef.current = "";
+      interimTranscriptRef.current = "";
+      setVoiceTranscript("");
+      setVoiceStopping(false);
+      recognitionRef.current = rec;
+
       rec.onresult = e => {
-        const transcript = e.results[0]?.[0]?.transcript?.trim() ?? "";
-        if (transcript) void handleVoice(transcript);
+        if (recognitionRef.current !== rec) return;
+        let interim = "";
+        for (let i = e.resultIndex ?? 0; i < e.results.length; i++) {
+          const result = e.results[i];
+          const transcript = result?.[0]?.transcript?.trim() ?? "";
+          if (!transcript) continue;
+          if (result.isFinal) {
+            finalTranscriptRef.current = `${finalTranscriptRef.current} ${transcript}`.trim();
+          } else {
+            interim = `${interim} ${transcript}`.trim();
+          }
+        }
+        interimTranscriptRef.current = interim;
+        setVoiceTranscript(combinedVoiceTranscript());
       };
-      rec.onerror = () => {
+      rec.onerror = e => {
+        if (recognitionRef.current !== rec || e.error === "aborted") return;
+        // Stop can surface a final error before onend; if we already
+        // heard words, let onend use them instead of losing the command.
+        if (combinedVoiceTranscript()) return;
+        recognitionRef.current = null;
         setListening(false);
+        setVoiceStopping(false);
         setVoiceNote("Didn't catch that — check microphone permission and try again.");
       };
-      rec.onend = () => setListening(false);
+      rec.onend = () => {
+        if (recognitionRef.current !== rec) return;
+        const transcript = combinedVoiceTranscript();
+        recognitionRef.current = null;
+        finalTranscriptRef.current = "";
+        interimTranscriptRef.current = "";
+        setVoiceTranscript("");
+        setListening(false);
+        setVoiceStopping(false);
+        if (transcript) {
+          void handleVoice(transcript);
+        } else {
+          setVoiceNote("Didn't catch that — tap Say it and try again.");
+        }
+      };
+
       setListening(true);
-      setVoiceNote(`Listening… try ${VOICE_EXAMPLES}`);
+      setVoiceNote(`Try ${VOICE_EXAMPLES}`);
       rec.start();
     } catch {
+      recognitionRef.current = null;
       setListening(false);
+      setVoiceStopping(false);
       setVoiceNote("Voice couldn't start — check microphone permission and try again.");
     }
   }
 
-  const voiceButton = (
-    <button className="primary big-btn voice-btn" disabled={listening || extracting} onClick={startVoice}>
-      <MicIcon /> {listening ? "Listening…" : "Say it"}
+  function stopVoice() {
+    const rec = recognitionRef.current;
+    if (!rec || voiceStopping) return;
+    setVoiceStopping(true);
+    setVoiceNote("Stopping…");
+    try {
+      // stop() asks the browser for a final result; onend then sends
+      // the combined final + interim transcript through handleVoice.
+      rec.stop();
+    } catch {
+      rec.onend?.();
+    }
+  }
+
+  function cancelVoice() {
+    const rec = recognitionRef.current;
+    if (!rec) return;
+    // Clear the active recognizer first so its abort/error/end events
+    // are ignored and the transcript is definitely discarded.
+    recognitionRef.current = null;
+    finalTranscriptRef.current = "";
+    interimTranscriptRef.current = "";
+    setVoiceTranscript("");
+    setListening(false);
+    setVoiceStopping(false);
+    setVoiceNote("Voice cancelled.");
+    try { rec.abort(); } catch { /* already stopped */ }
+  }
+
+  const voiceButton = listening ? (
+    <div className="voice-listening" role="status" aria-live="polite">
+      <div className="voice-listening-main">
+        <MicIcon pulsing />
+        <strong>{voiceStopping ? "Stopping…" : "Listening… tap Stop when done"}</strong>
+      </div>
+      {voiceTranscript && <p className="voice-transcript">“{voiceTranscript}”</p>}
+      <div className="voice-controls">
+        <button type="button" className="primary" disabled={voiceStopping} onClick={stopVoice}>
+          ■ Stop
+        </button>
+        <button type="button" onClick={cancelVoice}>Cancel</button>
+      </div>
+    </div>
+  ) : (
+    <button type="button" className="primary big-btn voice-btn" disabled={extracting} onClick={startVoice}>
+      <MicIcon /> Say it
     </button>
   );
 
