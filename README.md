@@ -43,8 +43,10 @@ whole family by default, school-first, and simple enough to open for
 - Family screen: members, counts, invite/login code with copy button
 - Automatic sync screen: Gmail-only, Calendar-only, or both (toggles,
   both on by default; connect requests only the ticked read-only
-  scopes); Sync now proposes deadlines from the ticked sources only,
-  Add/Dismiss per item, never auto-saved
+  scopes); Sync now auto-saves deadlines from the ticked sources that
+  have a title + valid date (duplicates already on the board skipped,
+  "Added ✓" list with Undo per item); items missing a title or date
+  stay as Add/Dismiss confirm cards
   (needs Google OAuth env vars; see `docs/google-sync-setup.md`)
 - Cross-phone sync via the backend API, with offline fallback
 
@@ -99,7 +101,7 @@ The frontend talks to the live API by default; override with
 | POST | `/api/extract/text` | AI extraction draft from pasted text (Gemini) |
 | GET | `/api/google/connect?familyId=&sources=gmail,calendar` | Start Google OAuth (only the listed sources, read-only) |
 | GET | `/api/google/callback` | OAuth callback; stores refresh token + granted sources server-side |
-| POST | `/api/families/{familyId}/google/sync` | Proposed deadlines from selected sources (`{sources:[...]}`, default granted; unsaved) |
+| POST | `/api/families/{familyId}/google/sync` | Deadlines from selected sources (`{sources:[...]}`, default granted; frontend auto-saves title+date items, deduped, with Undo) |
 
 ## Privacy
 
@@ -110,7 +112,8 @@ The frontend talks to the live API by default; override with
 - Gmail/Calendar sync is read-only and per-source: families tick
   Gmail only, Calendar only, or both, and only those scopes
   (`gmail.readonly` / `calendar.readonly`) are requested and read.
-  Proposals only, never auto-saved; mail/events are not stored. The
+  Confident sync items (title + date) auto-save to the board with Undo
+  and duplicates are skipped; mail/events themselves are not stored. The
   Google refresh token and granted sources stay server-side and are
   never returned in API responses.
 - Secrets live in environment variables only, never in git.
@@ -119,7 +122,7 @@ The frontend talks to the live API by default; override with
 
 - [x] Real AI photo extraction (Google Gemini `gemini-2.5-flash`, server-side; backend needs `GEMINI_API_KEY`. Photo + pasted text, auto-save when confident with Undo, confirm otherwise, manual fallback if AI is unavailable)
 - [x] Email recovery for forgotten family codes (code emailed via Resend; backend needs `RESEND_API_KEY`, optional `MAIL_FROM` with a verified sender domain). Email login still planned.
-- [x] Live Gmail + Google Calendar sync (read-only OAuth, proposals with Add/Dismiss, never auto-save; backend needs `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET`, setup in `docs/google-sync-setup.md`)
+- [x] Live Gmail + Google Calendar sync (read-only OAuth, auto-save title+date items with Undo + duplicate skipping, Add/Dismiss confirm for the rest; backend needs `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET`, setup in `docs/google-sync-setup.md`)
 - [x] Email reminders (day before + morning of, emailed via Resend to the family recovery address; hourly scheduled job, each reminder sent once)
 - [ ] Push reminders (needs VAPID keys + service worker; email is the v1 reminder channel)
 - [ ] Verify custom sending domain so recovery emails reach all families
