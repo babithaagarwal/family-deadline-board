@@ -65,7 +65,8 @@ whole family by default, school-first, and simple enough to open for
   creates one "Check what's finished at home" item per selected day
   (no duplicates) so the existing
   day-before + morning-of email/push reminders nudge the household.
-  Each to-buy item has "🔎 Find best price": one-tap search links
+  Rows are simple (checkbox, name/qty, buyer small); tapping a row
+  expands buyer chips + "🔎" best-price search links
   (Google Shopping, Walmart, Target, Amazon; quantity stripped from
   the title) opening in a new tab to compare price, delivery and pickup
 - Voice commands (🎤 on Board/Add/Shopping, Web Speech API):
@@ -184,7 +185,7 @@ The frontend talks to the live API by default; override with
       confirm otherwise); "what's due today" / "shopping list" answered
       locally with speech. iOS Safari recognition is spotty — photo and
       paste remain the reliable paths there
-- [x] Price-check links on shopping items: "🔎 Find best price" opens
+- [x] Price-check links on shopping items: "🔎" on a row opens
       Google Shopping / Walmart / Target / Amazon search (new tab,
       quantity stripped) to compare price, delivery and pickup
 - [ ] Budget tracking: amounts already captured from bills (Gmail sync /
