@@ -5,6 +5,7 @@ import com.familyboard.service.RecoveryMailService;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
+import java.time.Instant;
 import java.util.*;
 @RestController @RequestMapping("/api")
 public class BoardController {
@@ -196,13 +197,16 @@ public class BoardController {
   }
   @PostMapping("/families/{familyId}/items") public BoardItem add(@PathVariable UUID familyId,@RequestBody BoardItem item){
     item.familyId=familyId; item.assignedTo=normalizeAssignees(item.assignedTo);
+    item.doneAt = item.done ? Instant.now() : null;
     return items.save(item);
   }
   @PatchMapping("/items/{id}/assign") public BoardItem assign(@PathVariable UUID id,@RequestBody Map<String,String> body){
     BoardItem item=items.findById(id).orElseThrow(); item.assignedTo=normalizeAssignees(body.get("assignedTo")); return items.save(item);
   }
   @PatchMapping("/items/{id}/done") public BoardItem done(@PathVariable UUID id){
-    BoardItem item=items.findById(id).orElseThrow(); item.done=!item.done; return items.save(item);
+    BoardItem item=items.findById(id).orElseThrow(); item.done=!item.done;
+    item.doneAt = item.done ? Instant.now() : null;
+    return items.save(item);
   }
   @DeleteMapping("/items/{id}") public void delete(@PathVariable UUID id){
     items.deleteById(id);
