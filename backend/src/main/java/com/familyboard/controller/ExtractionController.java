@@ -90,6 +90,17 @@ public class ExtractionController {
     return extract(prompt(body, "the notice text below") + "\n\nNotice text:\n" + text, null);
   }
 
+  // Reused by Google sync: extract a draft from plain text (email/event),
+  // or return null if AI is unavailable/fails. Never saves anything.
+  public Map<String, Object> extractTextDraft(String text, String today, List<String> people) {
+    Map<String, Object> body = new LinkedHashMap<>();
+    body.put("today", today == null ? "" : today);
+    body.put("people", people == null ? List.of() : people);
+    ResponseEntity<Map<String, Object>> res =
+        extract(prompt(body, "the notice text below") + "\n\nNotice text:\n" + text, null);
+    return res.getStatusCode().is2xxSuccessful() ? res.getBody() : null;
+  }
+
   private String prompt(Map<String, Object> body, String source) {
     String today = str(body.get("today"));
     if (today.isBlank()) today = LocalDate.now().toString();

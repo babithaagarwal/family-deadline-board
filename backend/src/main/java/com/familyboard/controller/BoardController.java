@@ -13,6 +13,7 @@ public class BoardController {
     fam.id = UUID.randomUUID();
     fam.inviteCode = UUID.randomUUID().toString().substring(0,8).toUpperCase();
     fam.recoveryEmail = normalizeEmail(fam.recoveryEmail);
+    fam.googleRefreshToken = null;
     return families.save(fam);
   }
   // Email the family code to the recovery address on file. Always returns
