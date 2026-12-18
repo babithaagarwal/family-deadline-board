@@ -61,13 +61,13 @@ add:
 | `GOOGLE_CLIENT_ID` | Client ID from step 4 |
 | `GOOGLE_CLIENT_SECRET` | Client secret from step 4 |
 | `GOOGLE_REDIRECT_URI` | `https://family-deadline-board-api.onrender.com/api/google/callback` (optional; this is the default) |
-| `FRONTEND_URL` | `https://family-deadline-board.vercel.app` (optional; this is the default) |
+| `FRONTEND_URL` | `https://snapnudge.vercel.app` (optional; this is the default) |
 
 Save Changes — Render redeploys automatically.
 
 ## 6. Test
 
-1. Open https://family-deadline-board.vercel.app/ → log in with the
+1. Open https://snapnudge.vercel.app/ → log in with the
    family code → **☰ Menu → Connect Gmail/Calendar** (or Connect on
    the board).
 2. Tap **Connect Gmail & Calendar** → approve the read-only consent as a
