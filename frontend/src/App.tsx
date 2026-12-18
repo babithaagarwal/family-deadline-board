@@ -11,7 +11,7 @@ import {
 
 type Person = "Babitha" | "Suresh" | "Aarushi" | "Ishita" | "Everyone";
 type Category = "school" | "appointment" | "bill" | "coupon" | "signup" | "event" | "shopping" | "other";
-type Screen = "board" | "add" | "confirm" | "item" | "family" | "automatic" | "shopping";
+type Screen = "board" | "add" | "confirm" | "item" | "menu" | "settings" | "automatic" | "shopping";
 
 interface BoardItem {
   id: string;
@@ -50,6 +50,22 @@ function speechRecognitionCtor(): SpeechRecognitionCtor | undefined {
 
 const PEOPLE: Person[] = ["Babitha", "Suresh", "Aarushi", "Ishita", "Everyone"];
 const CATEGORIES: Category[] = ["school", "appointment", "bill", "coupon", "signup", "event", "shopping", "other"];
+
+// Person colors appear only as small avatar dots; everything else
+// uses one calm blue/teal accent on white/soft gray.
+const PERSON_COLORS: Record<string, string> = {
+  Babitha: "#7c6aae", Suresh: "#4a7fb5", Aarushi: "#b56a8a",
+  Ishita: "#b57a4a", Everyone: "#0f766e",
+};
+function personColor(name?: string) {
+  return PERSON_COLORS[name ?? ""] ?? PERSON_COLORS.Everyone;
+}
+function PersonAvatar({ name, small }: { name: string; small?: boolean }) {
+  return (
+    <span className={small ? "avatar small" : "avatar"} aria-hidden="true"
+      style={{ background: personColor(name) }}>{name[0] ?? "?"}</span>
+  );
+}
 
 const VOICE_EXAMPLES = '"Bhajan Saturday 6:30pm" · "Dentist Dec 22 12:20" · "Add milk"';
 
@@ -1147,7 +1163,9 @@ export default function App() {
             {needsOwner > 0 ? ` · ${needsOwner} need${needsOwner === 1 ? "s" : ""} an owner` : ""}
           </p>
         </div>
-        <button className="ghost" onClick={() => { setScreen("family"); void refreshPushState(); }}>Family</button>
+        <div className="header-avatars" aria-hidden="true">
+          {PEOPLE.slice(0, 4).map(p => <PersonAvatar key={p} name={p} small />)}
+        </div>
       </header>
       {online === false && (
         <p className="reconnect-note" role="status">
@@ -1170,20 +1188,25 @@ export default function App() {
             </div>
             <p className="note example-line">Try: "Bhajan Saturday 6:30pm" · "Add milk"</p>
             <div className="add-pills">
-              <button className="add-pill" onClick={() => setScreen("add")}>Paste</button>
+              <button className="add-pill" onClick={() => setScreen("add")}>✏️ Type it</button>
               <button className="add-pill" onClick={() => setScreen("shopping")}>🛒 Shopping{shoppingOpen > 0 ? ` (${shoppingOpen})` : ""}</button>
-              <button className="add-pill" onClick={() => setScreen("automatic")}>Connect</button>
+              <button className="add-pill wide" onClick={() => setScreen("automatic")}>✉️ Sync Gmail/Calendar</button>
             </div>
             {voiceNote && <p className="note" role="status">{voiceNote}</p>}
             <input ref={fileRef} type="file" accept="image/*" hidden onChange={e => void onPhoto(e.target.files?.[0])} />
           </section>
 
           <nav className="chips" aria-label="Filter by person">
-            {(["All", ...PEOPLE] as const).map(p => (
-              <button key={p} className={filter === p ? "chip active" : "chip"} onClick={() => setFilter(p)}>
-                {p}{p !== "All" ? ` (${items.filter(i => i.category !== "shopping" && !i.done && (i.person === p || i.assignedTo === p)).length})` : ""}
-              </button>
-            ))}
+            {(["All", ...PEOPLE] as const).map(p => {
+              const active = filter === p;
+              return (
+                <button key={p} className={active ? "chip person-chip active" : "chip person-chip"}
+                  onClick={() => setFilter(p)}>
+                  {p !== "All" && <PersonAvatar name={p} small />}
+                  {p}{p !== "All" ? ` (${items.filter(i => i.category !== "shopping" && !i.done && (i.person === p || i.assignedTo === p)).length})` : ""}
+                </button>
+              );
+            })}
           </nav>
 
           {(["Today", "This week", "Later"] as const).map(section => {
@@ -1193,7 +1216,8 @@ export default function App() {
               <section key={section}>
                 <h2>{section}</h2>
                 {inSection.map(item => (
-                  <article key={item.id} className={item.done ? "card done" : "card"} onClick={() => { setSelectedId(item.id); setScreen("item"); }}>
+                  <article key={item.id} className={item.done ? "card done" : "card"}
+                    onClick={() => { setSelectedId(item.id); setScreen("item"); }}>
                     <div className="card-main">
                       <strong>{item.title}</strong>
                       <span className="meta">{item.person} · {prettyDate(item.date)}{item.time ? ` · ${item.time}` : ""}{item.amount ? ` · ${item.amount}` : ""}</span>
@@ -1282,12 +1306,15 @@ export default function App() {
           {selected.sourceText && <blockquote className="source"><span>Source</span>{selected.sourceText}</blockquote>}
           <h3>Assign owner</h3>
           <div className="chips">
-            {PEOPLE.map(p => (
-              <button key={p} className={selected.assignedTo === p ? "chip active" : "chip"}
-                onClick={() => void assignOwner(selected, p)}>
-                {p}
-              </button>
-            ))}
+            {PEOPLE.map(p => {
+              const active = selected.assignedTo === p;
+              return (
+                <button key={p} className={active ? "chip person-chip active" : "chip person-chip"}
+                  onClick={() => void assignOwner(selected, p)}>
+                  <PersonAvatar name={p} small />{p}
+                </button>
+              );
+            })}
           </div>
           <p className="note">{selected.category === "shopping" && !selected.date
               ? "Shopping item — no date, so no reminders. It stays on the shopping list until checked off."
@@ -1503,58 +1530,119 @@ export default function App() {
         </section>
       )}
 
-      {screen === "family" && (
+      {screen === "menu" && (
         <section>
           <button className="link" onClick={() => setScreen("board")}>← Board</button>
-          <h2>Family</h2>
+          <h2>Menu</h2>
+          <div className="menu-list">
+            <button className="menu-row" onClick={() => setScreen("shopping")}>
+              <span>🛒 Shopping</span>
+              <span className="menu-row-meta">{shoppingOpen > 0 ? `${shoppingOpen} to buy` : "List"} ›</span>
+            </button>
+            <button className="menu-row" onClick={() => setScreen("automatic")}>
+              <span>✉️ Sync Gmail/Calendar</span>
+              <span className="menu-row-meta">{googleConnected ? "Connected" : "Set up"} ›</span>
+            </button>
+          </div>
           <details className="how-details">
             <summary>How SnapNudge works</summary>
             <HowItWorks />
           </details>
-          <button className="primary wide" onClick={() => setScreen("automatic")}>Automatic sync — Gmail &amp; Calendar</button>
+          <h3>Board members</h3>
           {PEOPLE.map(p => (
-            <article key={p} className="card">
+            <article key={p} className="card static">
               <div className="card-main"><strong>{p}</strong>
                 <span className="meta">{items.filter(i => !i.done && i.person === p).length} for them · {items.filter(i => !i.done && i.assignedTo === p).length} assigned</span>
               </div>
-              <span className="avatar">{p[0]}</span>
+              <PersonAvatar name={p} small />
             </article>
           ))}
-          <h3>Invite family</h3>
-          <p className="meta big">Invite code</p>
+          <h3>Share this board</h3>
+          <p className="meta big">Family code</p>
           <div className="invite">{inviteCode || "—"}</div>
-          <button className="wide" onClick={() => { void navigator.clipboard?.writeText(inviteCode); setToast("Invite code copied"); }}>Copy invite code</button>
-          <p className="note">Share this code: family members open this app, tap "Join with an invite code", and see the same board — assignments sync across phones.</p>
-          <h3>Recovery email</h3>
-          <p className="note">If you forget your family code, we'll email it here.</p>
-          <label>Recovery email
-            <input type="email" value={familyRecoveryEmail}
-              onChange={e => setFamilyRecoveryEmail(e.target.value)}
-              placeholder="e.g. you@example.com" disabled={recoverySaveBusy} />
-          </label>
-          {recoverySaveError && <p className="error" role="alert">{recoverySaveError}</p>}
-          <button className="primary wide" disabled={recoverySaveBusy}
-            onClick={() => void handleSaveRecoveryEmail()}>
-            {recoverySaveBusy ? "Saving…" : "Save recovery email"}
-          </button>
-          <button className="wide" onClick={switchFamily}>Switch family board</button>
-          <h3>Phone notifications</h3>
-          <p className="note">Get a pop-up on this phone day before + morning of, for every item not done. On iPhone: tap Share → Add to Home Screen first, open the app from the home-screen icon, then enable here (Apple only allows notifications for home-screen apps).</p>
-          {pushEnabled ? (
-            <button className="wide" disabled={pushBusy} onClick={() => void handleDisablePush()}>
-              {pushBusy ? "Turning off…" : "✓ Phone notifications on — tap to turn off"}
-            </button>
-          ) : (
-            <button className="primary wide" disabled={pushBusy} onClick={() => void handleEnablePush()}>
-              {pushBusy ? "Enabling…" : "🔔 Enable phone notifications"}
-            </button>
-          )}
-          {pushMessage && <p className="note" role="status">{pushMessage}</p>}
-          <h3>Reminder defaults</h3>
-          <p className="note">Reminders: phone notification (if enabled above) + email to recovery address, day before + morning of, for every item not done.</p>
+          <button className="wide" onClick={() => { void navigator.clipboard?.writeText(inviteCode); setToast("Family code copied"); }}>Copy family code</button>
+          <p className="note">Share this code: family members open this app, tap "Log in with code", and see the same board — assignments sync across phones.</p>
         </section>
       )}
 
+      {screen === "settings" && (
+        <section>
+          <button className="link" onClick={() => setScreen("board")}>← Board</button>
+          <h2>Settings</h2>
+
+          <section className="settings-card">
+            <h3>Phone notifications</h3>
+            <p className="note">Get a pop-up on this phone day before + morning of, for every item not done. On iPhone: tap Share → Add to Home Screen first, open the app from the home-screen icon, then enable here (Apple only allows notifications for home-screen apps).</p>
+            {pushEnabled ? (
+              <button className="wide" disabled={pushBusy} onClick={() => void handleDisablePush()}>
+                {pushBusy ? "Turning off…" : "✓ Phone notifications on — tap to turn off"}
+              </button>
+            ) : (
+              <button className="primary wide" disabled={pushBusy} onClick={() => void handleEnablePush()}>
+                {pushBusy ? "Enabling…" : "🔔 Enable phone notifications"}
+              </button>
+            )}
+            {pushMessage && <p className="note" role="status">{pushMessage}</p>}
+            <p className="note">Reminders: phone notification (if enabled above) + email to recovery address, day before + morning of, for every item not done.</p>
+          </section>
+
+          <section className="settings-card">
+            <h3>Recovery email</h3>
+            <p className="note">If you forget your family code, we'll email it here.</p>
+            <label>Recovery email
+              <input type="email" value={familyRecoveryEmail}
+                onChange={e => setFamilyRecoveryEmail(e.target.value)}
+                placeholder="e.g. you@example.com" disabled={recoverySaveBusy} />
+            </label>
+            {recoverySaveError && <p className="error" role="alert">{recoverySaveError}</p>}
+            <button className="primary wide" disabled={recoverySaveBusy}
+              onClick={() => void handleSaveRecoveryEmail()}>
+              {recoverySaveBusy ? "Saving…" : "Save recovery email"}
+            </button>
+          </section>
+
+          <section className="settings-card">
+            <h3>Sync choices</h3>
+            <p className="note">Choose what SnapNudge may read. Google only asks for the sources you tick.</p>
+            <label className="source-toggle">
+              <input type="checkbox" checked={syncGmail} onChange={e => setSyncGmail(e.target.checked)} />
+              ✉️ Gmail — school notices, bills, coupons, RSVPs
+            </label>
+            <label className="source-toggle">
+              <input type="checkbox" checked={syncCalendar} onChange={e => setSyncCalendar(e.target.checked)} />
+              📅 Google Calendar — upcoming events
+            </label>
+            {googleSources.length === 0 && (
+              <p className="error" role="alert">Pick at least one — Gmail, Calendar, or both.</p>
+            )}
+            <p className="note">{googleConnected
+              ? "Google is connected (read-only). If you tick a new source, reconnect once to allow it."
+              : "Google is not connected yet."}</p>
+            <button className="primary wide" onClick={() => setScreen("automatic")}>
+              {googleConnected ? "Open automatic sync" : `Connect ${googleSourcesLabel || "Gmail & Calendar"}`}
+            </button>
+          </section>
+
+          <section className="settings-card">
+            <h3>Board</h3>
+            <p className="note">Leave this board on this phone and log in with a different family code. Nothing is deleted.</p>
+            <button className="wide" onClick={switchFamily}>Switch family board</button>
+          </section>
+        </section>
+      )}
+      <nav className="bottom-nav" aria-label="Main">
+        <button className={screen === "board" || screen === "item" ? "nav-btn active" : "nav-btn"}
+          onClick={() => setScreen("board")}><span className="nav-icon">🏠</span>Board</button>
+        <button className={screen === "shopping" ? "nav-btn active" : "nav-btn"}
+          onClick={() => setScreen("shopping")}><span className="nav-icon">🛒</span>Shopping
+          {shoppingOpen > 0 && <span className="nav-badge">{shoppingOpen}</span>}</button>
+        <button className={screen === "add" || screen === "confirm" ? "nav-btn active" : "nav-btn"}
+          onClick={() => setScreen("add")}><span className="nav-icon">＋</span>Add</button>
+        <button className={screen === "menu" || screen === "automatic" ? "nav-btn active" : "nav-btn"}
+          onClick={() => setScreen("menu")}><span className="nav-icon">☰</span>Menu</button>
+        <button className={screen === "settings" ? "nav-btn active" : "nav-btn"}
+          onClick={() => { setScreen("settings"); void refreshPushState(); }}><span className="nav-icon">⚙️</span>Settings</button>
+      </nav>
       {toast && (
         <div className="toast" role="status">
           {toast}
