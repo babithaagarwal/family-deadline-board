@@ -24,8 +24,9 @@ whole family by default, school-first, and simple enough to open for
    until you tap Save — wrong deadlines destroy trust.
 5. Assign an owner. Reminders default to day-before + morning-of.
 
-> Keep your family code safe: in v1 the code is the login. Email recovery
-> is planned so a forgotten code cannot lock a family out.
+> Keep your family code safe: in v1 the code is the login. Add a recovery
+> email when creating the board and a forgotten code can be emailed back
+> (requires `RESEND_API_KEY` on the backend; see Roadmap).
 
 ## Features (v1)
 
@@ -98,7 +99,7 @@ The frontend talks to the live API by default; override with
 ## Roadmap
 
 - [ ] Real AI photo extraction (vision model, server-side)
-- [ ] Email recovery / email login for forgotten family codes
+- [x] Email recovery for forgotten family codes (code emailed via Resend; backend needs `RESEND_API_KEY`, optional `MAIL_FROM` with a verified sender domain). Email login still planned.
 - [ ] Live Gmail + Google Calendar sync (propose, never auto-save)
 - [ ] Push reminders
 - [ ] Beta with 10 families; watch week-2 second-notice rate
