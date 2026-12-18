@@ -26,8 +26,9 @@ import java.util.List;
 import java.util.Map;
 
 // Real AI extraction via Google Gemini (server-side only; the API key
-// never reaches the browser). Returns a DRAFT deadline for the confirm
-// screen — never auto-saves. Requires GEMINI_API_KEY in the environment;
+// never reaches the browser). Returns a DRAFT deadline; the frontend
+// auto-saves confident reads (>=0.85 with title+date, with Undo) and
+// sends the rest to the confirm screen. Requires GEMINI_API_KEY;
 // without it (or if Gemini fails) returns 503 so the frontend can fall
 // back to manual entry. No SDK dependency: one POST with
 // java.net.http.HttpClient, JSON via Jackson (already on the classpath
@@ -95,15 +96,15 @@ public class ExtractionController {
     List<String> people = people(body.get("people"));
     String peopleList = people.isEmpty() ? "[]" : String.join(", ", people);
     return "You extract one family deadline from " + source + " "
-        + "(a school notice, bill, appointment, coupon, or sign-up).\n"
+        + "(a school notice, invite/event, bill, appointment, coupon, or sign-up).\n"
         + "Today is " + today + ". Resolve relative dates like \"tomorrow\" or "
         + "\"this Friday\" against today.\n"
         + "Family members: " + peopleList + ".\n"
         + "Reply with ONLY a JSON object, no markdown, no explanation, with exactly these fields:\n"
         + "{\n"
         + "  \"title\": \"short deadline title\",\n"
-        + "  \"person\": \"one of the family members above, or \\\"\\\" if unclear\",\n"
-        + "  \"category\": \"school|appointment|bill|coupon|signup|other\",\n"
+        + "  \"person\": \"one of the family members above\",\n"
+        + "  \"category\": \"school|appointment|bill|coupon|signup|event|other\",\n"
         + "  \"date\": \"yyyy-mm-dd\",\n"
         + "  \"time\": \"HH:mm in 24h, or \\\"\\\" if none\",\n"
         + "  \"location\": \"place, or \\\"\\\"\",\n"
@@ -112,6 +113,14 @@ public class ExtractionController {
         + "  \"sourceText\": \"the exact relevant line from the notice\",\n"
         + "  \"confidence\": 0.0\n"
         + "}\n"
+        + "Person rules: set person to a named family member ONLY if that "
+        + "member is explicitly named or directly addressed in the notice. "
+        + "Invites and events for the whole family, and notices naming no "
+        + "family member, are person=\"Everyone\". Hosts/organizers named on "
+        + "an invite are not family members. Never guess a child or default "
+        + "to any one person.\n"
+        + "Category rules: use \"event\" for invites, parties, bhajan, "
+        + "celebrations and other gatherings to attend.\n"
         + "confidence is a number from 0 to 1 for how sure you are overall. "
         + "If there is no clear deadline, still return the JSON with your best "
         + "guess and a low confidence.";
