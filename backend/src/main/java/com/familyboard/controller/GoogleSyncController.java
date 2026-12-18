@@ -62,8 +62,6 @@ public class GoogleSyncController {
   private static final List<String> ALL_SOURCES = List.of("gmail", "calendar");
   private static final String GMAIL_QUERY =
       "newer_than:7d (school OR deadline OR due OR appointment OR coupon OR bill OR RSVP)";
-  private static final List<String> DEFAULT_PEOPLE =
-      List.of("Babitha", "Suresh", "Aarushi", "Ishita", "Everyone");
 
   private final FamilyRepository families;
   private final ExtractionController extraction;
@@ -182,7 +180,7 @@ public class GoogleSyncController {
     if (family.googleRefreshToken == null || family.googleRefreshToken.isBlank()) {
       return error(HttpStatus.BAD_REQUEST, "Google not connected for this family");
     }
-    List<String> people = people(body);
+    List<String> people = people(body, family);
     List<String> stored = parseSources(family.googleSources);
     List<String> selected = bodySources(body);
     if (selected == null) selected = stored.isEmpty() ? ALL_SOURCES : stored;
@@ -397,7 +395,9 @@ public class GoogleSyncController {
     return out;
   }
 
-  private List<String> people(Map<String, Object> body) {
+  // People for extraction: what the frontend sent, else the family's
+  // stored members + Everyone (never a hardcoded family).
+  private List<String> people(Map<String, Object> body, Family family) {
     if (body != null && body.get("people") instanceof List<?> list) {
       List<String> out = new ArrayList<>();
       for (Object item : list) {
@@ -406,7 +406,9 @@ public class GoogleSyncController {
       }
       if (!out.isEmpty()) return out;
     }
-    return DEFAULT_PEOPLE;
+    List<String> out = new ArrayList<>(family.storedMembers());
+    out.add("Everyone");
+    return out;
   }
 
   private static String truncate(String s, int max) {
