@@ -68,7 +68,7 @@ Save Changes — Render redeploys automatically.
 ## 6. Test
 
 1. Open https://family-deadline-board.vercel.app/ → log in with the
-   family code → **Family → Automatic sync** (or "Prefer automatic?" on
+   family code → **☰ Menu → Connect Gmail/Calendar** (or Connect on
    the board).
 2. Tap **Connect Gmail & Calendar** → approve the read-only consent as a
    test user. You return to the app with "Google connected ✓".

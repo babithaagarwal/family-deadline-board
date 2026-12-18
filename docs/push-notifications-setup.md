@@ -2,7 +2,7 @@
 
 Phone/browser pop-up reminders, day before + morning of, alongside the
 email reminders. Each family member enables them on their own phone:
-**Family screen → 🔔 Enable phone notifications**.
+**⚙️ Settings → 🔔 Enable phone notifications**.
 
 > **iPhone:** Apple only allows web push for home-screen apps. Tap
 > Share → **Add to Home Screen** first, open the app from the
