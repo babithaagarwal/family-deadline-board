@@ -5,7 +5,7 @@ import {
   deleteItem as apiDeleteItem, extractPhoto, extractText, joinFamily,
   listItems, recoverCode, setRecoveryEmail, toggleDoneItem,
   googleConnectUrl, syncGoogle,
-  getPushPublicKey, subscribePush, unsubscribePush,
+  getPushPublicKey, subscribePush, unsubscribePush, sendFeedback,
   type ApiBoardItem, type ExtractionDraft, type GoogleProposal, type GoogleSource,
 } from "./api/client";
 
@@ -218,15 +218,56 @@ function HowItWorks() {
   );
 }
 
-function HelpSuggestionsCard() {
+function HelpSuggestionsCard({ onSent }: { onSent: (msg: string) => void }) {
+  const [message, setMessage] = useState("");
+  const [name, setName] = useState("");
+  const [email, setEmail] = useState("");
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState("");
+  const send = async () => {
+    const text = message.trim();
+    if (!text) { setError("Write your message first."); return; }
+    if (text.length > 2000) { setError("Please keep it under 2,000 characters."); return; }
+    const replyTo = email.trim();
+    if (replyTo && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(replyTo)) {
+      setError("That email doesn't look right — check it or leave it blank.");
+      return;
+    }
+    setSending(true); setError("");
+    try {
+      await sendFeedback(text, name, replyTo);
+      setMessage(""); setName(""); setEmail("");
+      onSent("Thanks! Message sent to Babitha ✓");
+    } catch {
+      setError("Couldn't send just now — please try again in a bit.");
+    } finally {
+      setSending(false);
+    }
+  };
   return (
     <section className="settings-card">
       <h3>Help &amp; suggestions</h3>
-      <p className="note">Need help or have an idea? Message Babitha.</p>
-      <a className="help-contact-button"
-        href="mailto:lr.babitha@gmail.com?subject=SnapNudge%20help%20%2F%20suggestion">
-        ✉️ Message Babitha
-      </a>
+      <p className="note">Need help or have an idea? Write it here — it goes straight to Babitha.</p>
+      <div className="form feedback-form">
+        <label>Your message
+          <textarea value={message} rows={4} maxLength={2000}
+            placeholder="What do you need help with, or what should SnapNudge do better?"
+            onChange={(e) => setMessage(e.target.value)} disabled={sending} />
+        </label>
+        <label>Your name (optional)
+          <input value={name} maxLength={100} autoComplete="name"
+            placeholder="Name" onChange={(e) => setName(e.target.value)} disabled={sending} />
+        </label>
+        <label>Your email (optional, for a reply)
+          <input value={email} type="email" maxLength={254} autoComplete="email"
+            placeholder="you@example.com" onChange={(e) => setEmail(e.target.value)} disabled={sending} />
+        </label>
+        {error && <p className="error" role="alert">{error}</p>}
+        <button type="button" className="help-contact-button"
+          onClick={() => void send()} disabled={sending || !message.trim()}>
+          {sending ? "Sending…" : "✉️ Send to Babitha"}
+        </button>
+      </div>
     </section>
   );
 }
@@ -1793,7 +1834,7 @@ export default function App() {
           <div className="invite">{inviteCode || "—"}</div>
           <button className="wide" onClick={() => { void navigator.clipboard?.writeText(inviteCode); setToast("Family code copied"); }}>Copy family code</button>
           <p className="note">Share this code: family members open this app, tap "Log in with code", and see the same board — assignments sync across phones.</p>
-          <HelpSuggestionsCard />
+          <HelpSuggestionsCard onSent={setToast} />
         </section>
       )}
 
@@ -1861,7 +1902,7 @@ export default function App() {
             <button className="wide" onClick={switchFamily}>Log out / switch board</button>
           </section>
 
-          <HelpSuggestionsCard />
+          <HelpSuggestionsCard onSent={setToast} />
         </section>
       )}
       <nav className="bottom-nav" aria-label="Main">
