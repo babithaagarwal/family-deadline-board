@@ -8,8 +8,8 @@ public class BoardItem {
   public UUID familyId;
   public String title;
   public String person;
-  public String category; // school|appointment|bill|coupon|signup|event|other
-  public LocalDate date;
+  public String category; // school|appointment|bill|coupon|signup|event|shopping|other
+  public LocalDate date; // null for shopping-list items (no date, no reminders)
   public LocalTime time;
   public String location;
   public String amount;
