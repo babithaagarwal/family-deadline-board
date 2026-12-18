@@ -38,11 +38,7 @@ public class ExtractionController {
   private static final Logger log = LoggerFactory.getLogger(ExtractionController.class);
   // Tried in order until one returns 200: model availability varies by
   // API key/project, and a 404 for one name should not kill extraction.
-  private static final List<String> GEMINI_MODELS = List.of(
-      "gemini-2.5-flash",
-      "gemini-2.5-flash-lite",
-      "gemini-flash-latest",
-      "gemini-2.0-flash-001");
+  private static final List<String> GEMINI_MODELS = List.of("gemini-3.5-flash-lite", "gemini-3.1-flash-lite-preview", "gemini-flash-latest");
   private static final String GEMINI_URL_TEMPLATE =
       "https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent";
   private static final List<String> FIELDS = List.of(
