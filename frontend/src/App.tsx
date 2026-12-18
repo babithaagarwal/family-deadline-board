@@ -674,6 +674,7 @@ export default function App() {
   }
 
   function switchFamily() {
+    if (!window.confirm("Log out? You'll need your family code to log back in.")) return;
     localStorage.removeItem(FAMILY_ID_KEY);
     localStorage.removeItem(INVITE_CODE_KEY);
     localStorage.removeItem(FAMILY_NAME_KEY);
@@ -1775,7 +1776,7 @@ export default function App() {
           <section className="settings-card">
             <h3>Board</h3>
             <p className="note">Leave this board on this phone and log in with a different family code. Nothing is deleted.</p>
-            <button className="wide" onClick={switchFamily}>Switch family board</button>
+            <button className="wide" onClick={switchFamily}>Log out / switch board</button>
           </section>
         </section>
       )}
