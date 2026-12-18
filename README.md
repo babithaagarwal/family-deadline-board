@@ -37,6 +37,9 @@ whole family by default, school-first, and simple enough to open for
 ## Features (v1)
 
 - Board: Today / This week / Later, per-person filter chips, needs-owner badges
+- Back navigation: Android system back / iPhone swipe-back returns to
+  the previous in-app screen (history entry per screen); only at the
+  Board does back leave the app
 - Add: photo/screenshot upload with AI extraction (Gemini) + preview,
   paste-text AI extraction, manual add; heuristic/manual fallback if AI is down
 - Auto-save for confident extractions (≥0.85, title+date) with Undo;
@@ -67,7 +70,8 @@ whole family by default, school-first, and simple enough to open for
   (no duplicates) so the existing
   day-before + morning-of email/push reminders nudge the household.
   Rows are simple (checkbox, name/qty, buyer small); bought items stay
-  collapsed under "Bought (n)" with a Clear bought button; tapping a row
+  collapsed under "Bought (n)" with a Clear bought button, and bought
+  items auto-delete a day after being checked off; tapping a row
   expands buyer chips + "🔎" best-price search links
   (Google Shopping, Walmart, Target, Amazon; quantity stripped from
   the title) opening in a new tab to compare price, delivery and pickup
