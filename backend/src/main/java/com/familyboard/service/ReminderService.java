@@ -86,25 +86,46 @@ public class ReminderService {
   // passed delete themselves, so yesterday's sales/notices never pile
   // up under Today. Manual/photo/voice items (source null) are kept.
   @Scheduled(fixedRate = 3_600_000, initialDelay = 180_000)
-  public void deletePastSyncedItems() {
+  public void deletePastSyncedItems() { cleanupPastClutter(null); }
+
+  // Immediate cleanup on board load / sync (not just hourly), so past
+  // clutter vanishes as soon as the user syncs or opens the board.
+  public int cleanupPastClutter(UUID familyId) {
     List<BoardItem> past = new ArrayList<>(items.findBySourceInAndDateBefore(
         List.of("gmail", "calendar"), LocalDate.now(zone)));
-    // Legacy clutter synced before the source column existed: past
-    // coupons/sales/newsletters/greetings/build alerts go too. Past
-    // manual bills/appointments/school items are never touched.
-    for (BoardItem item : items.findByDateBefore(LocalDate.now(zone))) {
+    // Sale/deal/newsletter clutter goes regardless of date (today's
+    // H&M/SHEIN/DICK'S sales included): synced items, plus legacy
+    // pre-source items with sale wording. Real coupons (expiry
+    // wording) and manual bills/appointments/school stay.
+    List<BoardItem> candidates = new ArrayList<>(
+        items.findBySourceIn(List.of("gmail", "calendar")));
+    candidates.addAll(items.findAll());
+    for (BoardItem item : candidates) {
       if (past.contains(item)) continue;
-      String title = item.title == null ? "" : item.title.toLowerCase();
-      if ("coupon".equals(item.category)
-          || title.matches(".*(sale|% off|newsletter|happy holidays"
-              + "|holiday note|build failed|bus departure).*")) {
-        past.add(item);
-      }
+      String all = ((item.title == null ? "" : item.title) + " "
+          + (item.actionNeeded == null ? "" : item.actionNeeded) + " "
+          + (item.sourceText == null ? "" : item.sourceText)).toLowerCase();
+      boolean synced = item.source != null;
+      boolean saleClutter = all.matches(".*(\\bsale\\b|\\bdeals?\\b|sweaters?"
+          + "|newsletter|morning edition|daily edition|happy holidays"
+          + "|holiday note|build failed|bus departure|free shipping"
+          + "|shop now|shop the|check deals|review offer).*");
+      boolean fakeCoupon = "coupon".equals(item.category) && synced
+          && !all.matches(".*(expir|valid (until|through|thru)|use by|redeem by).*");
+      boolean pastLegacy = item.date != null
+          && item.date.isBefore(LocalDate.now(zone))
+          && ("coupon".equals(item.category) || saleClutter);
+      boolean legacyCategory = List.of("coupon", "event", "other")
+          .contains(item.category == null ? "" : item.category);
+      if ((saleClutter && (synced || legacyCategory)) || fakeCoupon
+          || pastLegacy) past.add(item);
     }
+    if (familyId != null) past.removeIf(i -> !familyId.equals(i.familyId));
     if (!past.isEmpty()) {
       items.deleteAll(past);
       log.info("Auto-deleted {} past Google-synced item(s)", past.size());
     }
+    return past.size();
   }
 
   private boolean send(BoardItem item, Map<UUID, Optional<Family>> cache, String when) {
