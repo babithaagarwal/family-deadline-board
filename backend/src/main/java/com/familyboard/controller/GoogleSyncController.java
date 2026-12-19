@@ -165,8 +165,13 @@ public class GoogleSyncController {
       @RequestParam(required = false) String state,
       @RequestParam(required = false) String error) {
     if (!configured()) return notConfigured();
+    // Carry the family id back to the frontend (when state has one) so
+    // it can land on that board even when consent started on the old
+    // family-deadline-board domain and this redirect lands on
+    // snapnudge.vercel.app, where localStorage has no saved family yet.
+    String returnedFamilyId = familyIdFromState(state);
     if (error != null || code == null || code.isBlank() || state == null) {
-      return redirectFrontend("error");
+      return redirectFrontend("error", returnedFamilyId);
     }
     try {
       // state is "familyId:sources" (older connects sent familyId alone,
@@ -186,7 +191,7 @@ public class GoogleSyncController {
         // prompt=consent should always yield one; without it we cannot
         // sync later, so treat as a failed connect.
         log.warn("Google callback returned no refresh token");
-        return redirectFrontend("error");
+        return redirectFrontend("error", returnedFamilyId);
       }
       family.googleRefreshToken = refreshToken;
       // Prefer the scopes Google says were actually granted; fall back
@@ -194,10 +199,10 @@ public class GoogleSyncController {
       List<String> granted = sourcesFromScopes(token.path("scope").asText(""));
       family.googleSources = String.join(",", granted.isEmpty() ? chosen : granted);
       families.save(family);
-      return redirectFrontend("connected");
+      return redirectFrontend("connected", family.id.toString());
     } catch (Exception e) {
       log.warn("Google callback failed: {}", e.getMessage());
-      return redirectFrontend("error");
+      return redirectFrontend("error", returnedFamilyId);
     }
   }
 
@@ -597,9 +602,25 @@ public class GoogleSyncController {
         ? mapper.createObjectNode() : mapper.readTree(res.body());
   }
 
-  private ResponseEntity<?> redirectFrontend(String status) {
+  private ResponseEntity<?> redirectFrontend(String status, String familyId) {
+    String location = frontendUrl + "/?google=" + enc(status);
+    if (familyId != null && !familyId.isBlank()) {
+      location += "&familyId=" + enc(familyId);
+    }
     return ResponseEntity.status(HttpStatus.FOUND)
-        .header(HttpHeaders.LOCATION, frontendUrl + "/?google=" + status).build();
+        .header(HttpHeaders.LOCATION, location).build();
+  }
+
+  // Family id from OAuth state ("familyId:sources" or bare familyId),
+  // or null when state is missing / not a UUID.
+  private static String familyIdFromState(String state) {
+    if (state == null || state.isBlank()) return null;
+    String candidate = state.split(":", 2)[0].trim();
+    try {
+      return UUID.fromString(candidate).toString();
+    } catch (Exception e) {
+      return null;
+    }
   }
 
   // "gmail,calendar" -> [gmail, calendar]; unknown/blank entries dropped,
