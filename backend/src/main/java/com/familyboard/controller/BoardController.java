@@ -2,6 +2,7 @@ package com.familyboard.controller;
 import com.familyboard.model.*;
 import com.familyboard.repository.*;
 import com.familyboard.service.RecoveryMailService;
+import com.familyboard.service.ReminderService;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
@@ -12,14 +13,15 @@ public class BoardController {
   private final BoardItemRepository items; private final FamilyRepository families;
   private final MemberPhotoRepository photos;
   private final RecoveryMailService recoveryMail;
+  private final ReminderService reminders;
   // Order only for migrating pre-members boards: names already in use on
   // such a board keep their familiar order; any other names follow in
   // first-seen order. New families never get these names.
   private static final List<String> LEGACY_ORDER =
       List.of("Babitha", "Suresh", "Aarushi", "Ishita");
   public BoardController(BoardItemRepository i, FamilyRepository f,
-      MemberPhotoRepository ph, RecoveryMailService r){
-    items=i;families=f;photos=ph;recoveryMail=r;
+      MemberPhotoRepository ph, RecoveryMailService r, ReminderService rem){
+    items=i;families=f;photos=ph;recoveryMail=r;reminders=rem;
   }
   @PostMapping("/families") public ResponseEntity<?> createFamily(@RequestBody Family fam){
     List<String> members = normalizeMembers(fam.members);
@@ -245,6 +247,7 @@ public class BoardController {
     return withMembers(families.save(fam));
   }
   @GetMapping("/families/{familyId}/items") public List<BoardItem> list(@PathVariable UUID familyId){
+    reminders.cleanupPastClutter(familyId);
     return items.findByFamilyIdOrderByDateAscTimeAsc(familyId);
   }
   @PostMapping("/families/{familyId}/items") public BoardItem add(@PathVariable UUID familyId,@RequestBody BoardItem item){
