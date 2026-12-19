@@ -1868,6 +1868,20 @@ export default function App() {
             <input ref={fileRef} type="file" accept="image/*" hidden onChange={e => void onPhoto(e.target.files?.[0])} />
           </section>
 
+          {toBuyPreview.length > 0 && (
+            <button className="tobuy-preview" onClick={() => setScreen("shopping")}
+              aria-label={`To buy, ${toBuyPreview.length} items. Open shopping list`}>
+              <span className="tobuy-head">🛒 To buy ({toBuyPreview.length}) <span aria-hidden="true">›</span></span>
+              {toBuyPreview.slice(0, 3).map(item => (
+                <span key={item.id} className="tobuy-line">
+                  <span className="tobuy-name">{item.title}</span>
+                  <span className="tobuy-buyer">{assigneeLabel(item.assignedTo)}</span>
+                </span>
+              ))}
+              {toBuyPreview.length > 3 && <span className="tobuy-more">+{toBuyPreview.length - 3} more</span>}
+            </button>
+          )}
+
           <nav className="chips person-row" aria-label="Filter by person">
             {/* No Everyone chip: All covers it. Everyone stays an owner/badge/dropdown value. */}
             {(["All", ...PEOPLE.filter(p => p !== "Everyone")] as const).map(p => {
@@ -1915,19 +1929,6 @@ export default function App() {
             );
           })}
           {visible.length === 0 && <p className="empty">{online === true ? "Nothing here. Add your first notice above." : "⏳ Waiting to sync — your items will appear here."}</p>}
-          {toBuyPreview.length > 0 && (
-            <button className="tobuy-preview" onClick={() => setScreen("shopping")}
-              aria-label={`To buy, ${toBuyPreview.length} items. Open shopping list`}>
-              <span className="tobuy-head">🛒 To buy ({toBuyPreview.length}) <span aria-hidden="true">›</span></span>
-              {toBuyPreview.slice(0, 3).map(item => (
-                <span key={item.id} className="tobuy-line">
-                  <span className="tobuy-name">{item.title}</span>
-                  <span className="tobuy-buyer">{assigneeLabel(item.assignedTo)}</span>
-                </span>
-              ))}
-              {toBuyPreview.length > 3 && <span className="tobuy-more">+{toBuyPreview.length - 3} more</span>}
-            </button>
-          )}
         </>
       )}
 
