@@ -45,8 +45,9 @@ whole family by default, school-first, and simple enough to open for
 - Auto-save for confident extractions (≥0.85, title+date) with Undo;
   confirm-before-save with source text for everything else
 - Item detail: assign to one or more members (checkbox chips; Everyone = whole family), mark done, delete
-- Menu (☰): How it works, Shopping, Connect Gmail/Calendar, board
-  members/counts, family code share with copy button
+- Menu (☰): How it works, Shopping, Connect Gmail/Calendar, Board
+  members (Add member, rename/remove, tap a photo/initial to add or
+  change their photo), family code share with copy button
 - Settings (⚙️): phone notifications, recovery email, Gmail/Calendar
   sync choices, switch family board
 - Automatic sync screen: Gmail-only, Calendar-only, or both (toggles,
