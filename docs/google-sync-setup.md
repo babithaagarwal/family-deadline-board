@@ -97,8 +97,11 @@ Save Changes — Render redeploys automatically.
 - `POST /api/families/{id}/google/disconnect` revokes + clears the
   stored refresh token and granted sources.
 - `POST /api/families/{id}/google/sync` refreshes an access token,
-  reads Gmail/Calendar, runs each item through the same Gemini
-  extraction as photo/paste, drops past-dated extractions, logs
+  reads Gmail/Calendar, runs each NEW Gmail message (seen message ids
+  are remembered per family and skipped; max 10 new per sync, and the
+  hourly job yields Gemini quota to photo reads and stops on AI-busy)
+  through Gemini extraction, parses Calendar events directly with no
+  AI call, drops past-dated extractions, logs
   per-source found/kept/skipped counts, and returns
   `{proposals: [{...extraction, source: "gmail"|"calendar"}], counts}`
   unsaved.
