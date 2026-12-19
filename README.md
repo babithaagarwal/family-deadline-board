@@ -49,10 +49,13 @@ whole family by default, school-first, and simple enough to open for
   members (Add member, rename/remove, tap a photo/initial to add or
   change their photo), family code share with copy button
 - Settings (⚙️): phone notifications, recovery email, Gmail/Calendar
-  sync choices, switch family board
+  sync choices + Disconnect Google, switch family board
 - Automatic sync screen: Gmail-only, Calendar-only, or both (toggles,
   both on by default; connect requests only the ticked read-only
-  scopes); Sync now auto-saves dates and reminders from the ticked sources
+  scopes); connect once and it auto-syncs silently on app open
+  (throttled to once per 30 minutes, toast only when something new
+  lands; the home Sync button hides once connected). Sync now is the
+  manual check; both auto-save dates and reminders from the ticked sources
   (Gmail: last 30 days, max 25;
   Calendar: all upcoming events in the next 365 days, paginated) that
   have a title + valid date (duplicates already on the board skipped,
@@ -146,6 +149,7 @@ The frontend talks to the live API by default; override with
 | GET | `/api/google/connect?familyId=&sources=gmail,calendar` | Start Google OAuth (only the listed sources, read-only) |
 | GET | `/api/google/callback` | OAuth callback; stores refresh token + granted sources server-side |
 | POST | `/api/families/{familyId}/google/sync` | Dates and reminders from selected sources (`{sources:[...]}`, default granted; frontend auto-saves title+date items, deduped, with Undo) |
+| POST | `/api/families/{familyId}/google/disconnect` | Disconnect Google: revoke + clear stored refresh token and granted sources |
 | GET | `/api/push/public-key` | VAPID public key for PushManager.subscribe (auto-generated + persisted in DB when env unset) |
 | POST | `/api/push/subscribe` | Save a device push subscription for a family (upsert by endpoint) |
 | POST | `/api/push/unsubscribe` | Remove a device push subscription by endpoint |
@@ -179,7 +183,7 @@ The frontend talks to the live API by default; override with
 
 - [x] Real AI photo extraction (Google Gemini `gemini-2.5-flash`, server-side; backend needs `GEMINI_API_KEY`. Photo + pasted text, auto-save when confident with Undo, confirm otherwise, manual fallback if AI is unavailable)
 - [x] Email recovery for forgotten family codes (code emailed via Resend; backend needs `RESEND_API_KEY`, optional `MAIL_FROM` with a verified sender domain). Email login still planned.
-- [x] Live Gmail + Google Calendar sync (read-only OAuth, auto-save title+date items with Undo + duplicate skipping, Add/Dismiss confirm for the rest; backend needs `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET`, setup in `docs/google-sync-setup.md`)
+- [x] Live Gmail + Google Calendar sync (read-only OAuth, connect once then silent auto-sync on app open throttled to 30 minutes, auto-save title+date items with Undo + duplicate skipping, Add/Dismiss confirm for the rest, Disconnect in Settings; backend needs `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET`, setup in `docs/google-sync-setup.md`)
 - [x] Email reminders (day before + morning of, emailed via Resend to the family recovery address; hourly scheduled job, each reminder sent once)
 - [x] Push reminders (web push/VAPID + service worker, day before + morning of alongside email; VAPID keypair auto-generated once and persisted in DB, env vars optional overrides; see `docs/push-notifications-setup.md`. iPhone: Add to Home Screen first)
 - [ ] Verify custom sending domain so recovery emails reach all families
