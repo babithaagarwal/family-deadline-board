@@ -74,9 +74,13 @@ Save Changes — Render redeploys automatically.
    test user. You return to your board home with "Google connected ✓" (the callback carries `familyId`, so this works even if you started on the old family-deadline-board domain and land on snapnudge.vercel.app).
 3. Tap **Sync now**. Items come from the last 30 days of
    meaningful Gmail only (bills/payment due, school deadlines/forms,
-   appointments, RSVP/sign-ups, deliveries needing action, coupons
-   40%+ only, max 50; sales/promos/newsletters/holiday notes/build
-   alerts skipped, strictly today/future dates, past synced items
+   appointments, RSVP/sign-ups, deliveries needing action, real
+   coupons only (40%+ or dollar-value cash/rewards with expiry),
+   real applied-job interviews/action-required with company + date,
+   max 50; sales/promos/newsletters/holiday notes, job
+   alerts/opportunities, build/deployment/GitHub/Render mail and
+   trade confirmations skipped (existing such clutter auto-deleted
+   any date), strictly today/future dates, past synced items
    auto-delete daily) and all upcoming
    Calendar events in the next 365 days (paginated, safety cap 1000).
    Settings shows the last sync result (Gmail/Calendar added/skipped).

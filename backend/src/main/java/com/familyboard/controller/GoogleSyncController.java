@@ -79,9 +79,12 @@ public class GoogleSyncController {
       "https://www.googleapis.com/auth/calendar.readonly";
   private static final List<String> ALL_SOURCES = List.of("gmail", "calendar");
   // Meaningful only: money due, school forms/deadlines, appointments,
-  // RSVP/sign-ups, deliveries needing action, big coupons (40%+).
-  // No general sale/promo/newsletter terms — those flooded the board.
-  // Extraction + the strict filter in addProposal enforce the rest.
+  // RSVP/sign-ups, deliveries needing action, big coupons (40%+ or
+  // dollar-value cash/rewards with expiry), and real applied-job
+  // interviews/action-required. No sale/promo/newsletter, job-alert,
+  // build/deployment, or trade-confirmation terms — those flooded
+  // the board. Extraction + the strict filter in addProposal enforce
+  // the rest.
   private static final String GMAIL_QUERY =
       "newer_than:30d (\"payment due\" OR \"amount due\" OR \"balance due\""
       + " OR \"bill is due\" OR \"due date\" OR \"past due\" OR deadline"
@@ -89,9 +92,16 @@ public class GoogleSyncController {
       + " OR \"action required\" OR appointment OR RSVP OR \"sign up by\""
       + " OR \"registration closes\" OR \"out for delivery\""
       + " OR \"arriving today\" OR \"arriving tomorrow\""
+      + " OR \"interview scheduled\" OR \"invitation to interview\""
+      + " OR \"schedule your interview\" OR \"phone screen\""
+      + " OR \"assessment due\""
       + " OR \"40% off\" OR \"45% off\" OR \"50% off\" OR \"55% off\""
       + " OR \"60% off\" OR \"70% off\" OR \"75% off\" OR \"80% off\")"
-      + " -\"build failed\" -newsletter";
+      + " -\"build failed\" -\"build failure\" -\"deployment ready\""
+      + " -newsletter -\"job alert\" -\"job opportunity\""
+      + " -\"roles closing\" -\"developer roles\""
+      + " -\"trade confirmation\" -\"trade confirmations\""
+      + " -from:github.com -from:render.com -from:vercel.com";
 
   private static final List<String> CATEGORIES = List.of(
       "school", "appointment", "bill", "coupon", "signup", "event",
@@ -489,43 +499,104 @@ public class GoogleSyncController {
 
   // Deterministic backstop behind the AI prompt: only dues, school
   // deadlines/forms, appointments, RSVP/sign-ups, deliveries needing
-  // action, and 40%+ coupons survive Gmail sync.
+  // action, real coupons (40%+ or dollar-value cash/rewards, with
+  // expiry), and real applied-job interviews/action-required survive
+  // Gmail sync. Job alerts, build/deployment mail, and trade
+  // confirmations never do.
   private static boolean meaningfulGmail(Map<String, Object> draft) {
     String title = str(draft.get("title"));
     String category = str(draft.get("category")).toLowerCase(Locale.ROOT);
     String action = str(draft.get("actionNeeded"));
-    String all = (title + " " + action + " " + str(draft.get("sourceText"))
-        + " " + str(draft.get("amount"))).toLowerCase(Locale.ROOT);
+    String original = title + " " + action + " " + str(draft.get("sourceText"))
+        + " " + str(draft.get("location")) + " " + str(draft.get("amount"));
+    String all = original.toLowerCase(Locale.ROOT);
     if (title.isBlank() || action.isBlank()) return false;
     if (draft.get("confidence") instanceof Number n && n.doubleValue() < 0.5) {
       return false;
     }
     // Never: sales/deals/promos/newsletters/greetings, any percent.
     // A 50%-off sale is still a sale, not a coupon.
-    if (all.matches(".*(build failed|newsletter|morning edition|daily edition"
+    if (all.matches(".*(newsletter|morning edition|daily edition"
         + "|happy holidays|holiday note|bus departure|free shipping"
         + "|shop now|shop the|new arrivals|sweaters?|\\bsale\\b|\\bdeals?\\b"
         + "|last day|ends today|check deals|review offer).*")) {
       return false;
     }
-    // Any percent-off under 40 is a promo, whatever the category.
+    // Never: build/deployment/GitHub/Render/Vercel mail, trade
+    // confirmations, or job alerts/opportunities/roles-closing.
+    if (all.matches(".*(build (failed|failure|error)|deployment"
+        + "|github notification|github\\.com|render\\.com|vercel"
+        + "|pull request|trade confirmations?|brokerage statement"
+        + "|order (executed|filled)|job alerts?|job opportunit"
+        + "|job listings?|jobs for you|recommended jobs|new jobs"
+        + "|roles closing|developer roles|closing fast|hiring now"
+        + "|open roles|career opportunit|jobs matching"
+        + "|job recommendations?).*")) {
+      return false;
+    }
+    // Job mail survives ONLY as a real applied-job interview
+    // scheduled/invitation or application action-required, with a
+    // named company and a date (date already checked today/future).
+    boolean jobRelated = all.matches(
+        ".*(\\bjobs?\\b|interview|recruiter|\\bhiring\\b).*");
+    if (jobRelated) {
+      return realJobAction(all, original)
+          && !str(draft.get("date")).isBlank();
+    }
     java.util.regex.Matcher pct =
         java.util.regex.Pattern.compile("(\\d{1,3})\\s*%").matcher(all);
     int maxPct = -1;
     while (pct.find()) maxPct = Math.max(maxPct, Integer.parseInt(pct.group(1)));
-    if (maxPct >= 0 && maxPct < 40) return false;
-    // Real coupons only: 40%+, explicit coupon wording, and an expiry.
+    // Real coupons only: explicit coupon/cash/rewards wording and an
+    // expiry, worth 40%+ off or a dollar amount (e.g. Kohl's Cash).
     if ("coupon".equals(category)) {
-      return maxPct >= 40
-          && all.matches(".*\\b(coupon|promo code|code)\\b.*")
-          && all.matches(".*(expir|valid (until|through|thru)|use by|redeem by).*");
+      boolean expiry = all.matches(
+          ".*(expir|valid (until|through|thru)|use by|redeem by).*");
+      boolean dollarValue = all.matches(".*(\\$\\s*\\d|\\bcash\\b|rewards?"
+          + "|\\bcredit\\b).*");
+      // Dollar cash/rewards with an amount (Kohl's Cash $15) is real
+      // even if the AI dropped the word "expires" — its date is the
+      // expiry. Percent coupons still need stated expiry wording.
+      boolean cashValue = all.matches(".*(\\$\\s*\\d.*\\b(cash|rewards?|credit)\\b"
+          + "|\\b(cash|rewards?|credit)\\b.*\\$\\s*\\d).*");
+      return ((expiry && (maxPct >= 40 || dollarValue)) || cashValue)
+          && all.matches(".*\\b(coupon|promo code|code|cash|rewards?|credit)\\b.*");
     }
+    // Any percent-off under 40 is a promo, whatever the category.
+    if (maxPct >= 0 && maxPct < 40) return false;
     if (List.of("bill", "school", "appointment", "signup", "event")
         .contains(category)) {
       return !all.matches(".*(% off|\\bshop\\b|coupon).*");
     }
     // "other" only for deliveries needing someone home / action.
     return all.matches(".*(delivery|delivered|arriving|package).*");
+  }
+
+  // Interview scheduled/invited, phone screen, assessment due, or
+  // application action-required — plus a named company in the
+  // original-case text ("Interview with Acme", "Acme interview").
+  private static boolean realJobAction(String all, String original) {
+    boolean action = all.matches(".*(interview (scheduled|invitation|invite|with"
+        + "|confirmed)|invitation to interview|schedule (your|an) interview"
+        + "|phone screen|onsite interview|assessment (due|invitation)"
+        + "|complete (your|the) (application|assessment|questionnaire)"
+        + "|application[^.]*action required"
+        + "|action required[^.]*application).*");
+    if (!action) return false;
+    java.util.regex.Matcher m = java.util.regex.Pattern.compile(
+        "\\b(?:with|at|from|for)\\s+([A-Z][A-Za-z0-9&.-]+)"
+        + "|\\b([A-Z][A-Za-z0-9&.-]+)\\s+(?:interview|assessment|application)\\b")
+        .matcher(original);
+    java.util.Set<String> generic = java.util.Set.of("Interview", "Application",
+        "Action", "Required", "Schedule", "Your", "The", "Remote", "Developer",
+        "Software", "Job", "Opportunity", "Roles", "Closing", "Fast", "Team",
+        "Hiring", "Careers", "Indeed", "LinkedIn", "Phone", "Screen",
+        "Assessment", "Complete", "Invitation");
+    while (m.find()) {
+      String company = m.group(1) != null ? m.group(1) : m.group(2);
+      if (company != null && !generic.contains(company)) return true;
+    }
+    return false;
   }
 
   private String refreshAccessToken(String refreshToken) throws Exception {

@@ -63,7 +63,7 @@ whole family by default, school-first, and simple enough to open for
   and when only one is connected home shows e.g. "✓ Calendar
   connected" plus a Connect Gmail button). Sync now is the
   manual check; both auto-save dates and reminders from the ticked sources
-  (Gmail: last 30 days, max 50, meaningful only — bills/payment due, school deadlines/forms, appointments, RSVP/sign-ups, deliveries needing action, coupons 40%+ only; sales/promos/newsletters/holiday notes/build alerts skipped, strictly today/future dates, past synced items auto-delete daily, per-source found/kept/skipped logged server-side and last-sync added/skipped shown in Settings;
+  (Gmail: last 30 days, max 50, meaningful only — bills/payment due, school deadlines/forms, appointments, RSVP/sign-ups, deliveries needing action, real coupons only (40%+ or dollar-value cash/rewards with expiry), real applied-job interviews/action-required with company + date; sales/promos/newsletters/holiday notes, job alerts/opportunities, build/deployment/GitHub/Render mail and trade confirmations skipped and existing such clutter auto-deleted any date, strictly today/future dates, past synced items auto-delete daily, per-source found/kept/skipped logged server-side and last-sync added/skipped shown in Settings;
   Calendar: all upcoming events in the next 365 days, paginated) that
   have a title + valid date (duplicates already on the board skipped,
   "Added ✓" list with Undo per item); items missing a title or date
