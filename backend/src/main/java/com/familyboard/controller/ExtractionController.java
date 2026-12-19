@@ -39,9 +39,18 @@ public class ExtractionController {
   private static final Logger log = LoggerFactory.getLogger(ExtractionController.class);
   // Tried in order until one returns 200: model availability varies by
   // API key/project, and a 404 for one name should not kill extraction.
-  private static final List<String> GEMINI_MODELS = List.of("gemini-3.5-flash-lite", "gemini-3.1-flash-lite-preview", "gemini-flash-latest");
+  private static final List<String> GEMINI_MODELS = List.of("gemini-3.5-flash-lite", "gemini-3.8-flash",
+      "gemini-3.1-flash-lite-preview", "gemini-flash-latest");
   private static final String GEMINI_URL_TEMPLATE =
       "https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent";
+  // Transient Gemini failures (busy/rate-limited/5xx, network blips,
+  // empty or unparseable replies) get a second round over the models
+  // that failed transiently, with backoff, inside an overall deadline
+  // so the phone is not left spinning. A Dec 19 invite photo died on
+  // a single transient 503 with no retry.
+  private static final int MAX_ROUNDS = 2;
+  private static final long DEADLINE_MS = 75_000;
+  private static final long PER_ATTEMPT_MS = 25_000;
   private static final List<String> FIELDS = List.of(
       "title", "person", "category", "date", "time", "location",
       "amount", "actionNeeded", "sourceText", "confidence");
@@ -210,8 +219,10 @@ public class ExtractionController {
   private ResponseEntity<Map<String, Object>> extract(String prompt, ObjectNode imagePart) {
     if (apiKey == null || apiKey.isBlank()) {
       log.warn("GEMINI_API_KEY is not set; AI extraction unavailable");
-      return error(HttpStatus.SERVICE_UNAVAILABLE, "AI extraction not configured");
+      return error(HttpStatus.SERVICE_UNAVAILABLE,
+          "AI reading is not set up yet — fill the fields below.", "not_configured", false);
     }
+    final String payload;
     try {
       ArrayNode parts = mapper.createArrayNode();
       if (imagePart != null) parts.add(imagePart);
@@ -225,49 +236,108 @@ public class ExtractionController {
       contents.add(content);
 
       ObjectNode generationConfig = mapper.createObjectNode();
-      generationConfig.put("temperature", 0.1);
       generationConfig.put("responseMimeType", "application/json");
 
       ObjectNode requestBody = mapper.createObjectNode();
       requestBody.set("contents", contents);
       requestBody.set("generationConfig", generationConfig);
+      payload = mapper.writeValueAsString(requestBody);
+    } catch (Exception e) {
+      log.warn("Could not build Gemini request: {}", e.getMessage());
+      return error(HttpStatus.SERVICE_UNAVAILABLE,
+          "AI couldn't read this — fill the fields below.", "unreadable", true);
+    }
 
-      String payload = mapper.writeValueAsString(requestBody);
-      HttpResponse<String> res = null;
-      for (String model : GEMINI_MODELS) {
-        HttpRequest req = HttpRequest.newBuilder()
-            .uri(URI.create(String.format(GEMINI_URL_TEMPLATE, model)))
-            .timeout(Duration.ofSeconds(60))
-            .header("x-goog-api-key", apiKey)
-            .header("Content-Type", "application/json")
-            .POST(HttpRequest.BodyPublishers.ofString(payload))
-            .build();
-        res = http.send(req, HttpResponse.BodyHandlers.ofString());
-        if (res.statusCode() == 200) {
+    long deadline = System.currentTimeMillis() + DEADLINE_MS;
+    String lastReason = "unavailable";
+    List<String> models = GEMINI_MODELS;
+    for (int round = 1; round <= MAX_ROUNDS && !models.isEmpty(); round++) {
+      List<String> retryModels = new ArrayList<>();
+      for (String model : models) {
+        long remaining = deadline - System.currentTimeMillis();
+        if (remaining <= 1_000) break;
+        try {
+          HttpRequest req = HttpRequest.newBuilder()
+              .uri(URI.create(String.format(GEMINI_URL_TEMPLATE, model)))
+              .timeout(Duration.ofMillis(Math.min(PER_ATTEMPT_MS, remaining)))
+              .header("x-goog-api-key", apiKey)
+              .header("Content-Type", "application/json")
+              .POST(HttpRequest.BodyPublishers.ofString(payload))
+              .build();
+          HttpResponse<String> res = http.send(req, HttpResponse.BodyHandlers.ofString());
+          if (res.statusCode() == 200) {
+            Map<String, Object> draft = parseDraft(responseText(res.body()));
+            if (draft != null) {
+              draft.put("needsConfirm", true);
+              return ResponseEntity.ok(draft);
+            }
+            // Empty/blocked/unparseable reply: another model (or a
+            // retry of this one) often reads the same photo fine.
+            log.warn("Gemini model {} returned no readable draft (round {})", model, round);
+            lastReason = "unreadable";
+            retryModels.add(model);
+            continue;
+          }
+          String errorBody = res.body() == null ? "" : res.body();
+          log.warn("Gemini model {} failed with status {} (round {}): {}",
+              model, res.statusCode(), round,
+              errorBody.substring(0, Math.min(300, errorBody.length())));
+          lastReason = reasonForStatus(res.statusCode());
+          if (isRetryableStatus(res.statusCode())) retryModels.add(model);
+          // 404 = model not available to this key: next model, no retry.
+          // 400/401/403 = request/key problem: other models may still
+          // work (400 can be model-specific), but retrying won't help.
+        } catch (InterruptedException e) {
+          Thread.currentThread().interrupt();
+          log.warn("Gemini extraction interrupted");
+          return error(HttpStatus.SERVICE_UNAVAILABLE,
+              "AI reading was interrupted — try again, or fill the fields below.",
+              "unavailable", true);
+        } catch (Exception e) {
+          // Network/timeout blip on one model must not kill the read.
+          log.warn("Gemini model {} call failed (round {}): {}",
+              model, round, e.getMessage());
+          lastReason = "unavailable";
+          retryModels.add(model);
+        }
+      }
+      models = retryModels;
+      if (round < MAX_ROUNDS && !models.isEmpty()) {
+        long backoff = round * 1_500L;
+        if (System.currentTimeMillis() + backoff >= deadline) break;
+        try {
+          Thread.sleep(backoff);
+        } catch (InterruptedException e) {
+          Thread.currentThread().interrupt();
           break;
         }
-        String errorBody = res.body() == null ? "" : res.body();
-        log.warn("Gemini model {} failed with status {}: {}",
-            model, res.statusCode(),
-            errorBody.substring(0, Math.min(300, errorBody.length())));
-        res = null;
       }
-      if (res == null) {
-        return error(HttpStatus.SERVICE_UNAVAILABLE, "AI extraction failed");
-      }
-
-      String text = responseText(res.body());
-      Map<String, Object> draft = parseDraft(text);
-      if (draft == null) {
-        log.warn("Gemini extraction returned unparseable output");
-        return error(HttpStatus.SERVICE_UNAVAILABLE, "AI extraction failed");
-      }
-      draft.put("needsConfirm", true);
-      return ResponseEntity.ok(draft);
-    } catch (Exception e) {
-      log.warn("Gemini extraction failed: {}", e.getMessage());
-      return error(HttpStatus.SERVICE_UNAVAILABLE, "AI extraction failed");
     }
+    return error(HttpStatus.SERVICE_UNAVAILABLE, messageForReason(lastReason),
+        lastReason, !"not_configured".equals(lastReason));
+  }
+
+  static boolean isRetryableStatus(int status) {
+    return status == 408 || status == 429 || status >= 500;
+  }
+
+  static String reasonForStatus(int status) {
+    if (status == 429 || status == 503) return "busy";
+    if (status == 400) return "rejected";
+    return "unavailable";
+  }
+
+  static String messageForReason(String reason) {
+    return switch (reason) {
+      case "busy" -> "AI is busy right now — wait a minute and snap it again, "
+          + "or fill the fields below.";
+      case "rejected" -> "AI couldn't accept this photo — try a clearer, "
+          + "closer screenshot, or fill the fields below.";
+      case "unreadable" -> "AI couldn't read the details in this photo — "
+          + "try a closer screenshot showing the date, or fill the fields below.";
+      default -> "AI reading is unavailable right now — try again in a "
+          + "minute, or fill the fields below.";
+    };
   }
 
   // candidates[0].content.parts[*].text, concatenated.
@@ -330,5 +400,16 @@ public class ExtractionController {
 
   private static ResponseEntity<Map<String, Object>> error(HttpStatus status, String message) {
     return ResponseEntity.status(status).body(Map.of("error", message));
+  }
+
+  // Clearer failure for the UI: plain-language message plus a stable
+  // reason code and whether trying again could help.
+  private static ResponseEntity<Map<String, Object>> error(
+      HttpStatus status, String message, String reason, boolean retryable) {
+    Map<String, Object> body = new LinkedHashMap<>();
+    body.put("error", message);
+    body.put("reason", reason);
+    body.put("retryable", retryable);
+    return ResponseEntity.status(status).body(body);
   }
 }
