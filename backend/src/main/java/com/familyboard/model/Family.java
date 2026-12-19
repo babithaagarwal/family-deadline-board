@@ -41,6 +41,14 @@ public class Family {
   // items it added per source. Null added = that source was not part
   // of the sync. Shown in Settings; server-stored so every phone —
   // and the hourly job's additions — tell the same story.
+  // Gmail message ids already extracted (kept or filtered), newest
+  // last, capped. Hourly sync used to re-extract the same 50 messages
+  // every hour and burn the free Gemini quota, so photo reads hit
+  // "AI is busy". Seen ids are skipped before any AI call; ids whose
+  // extraction failed (AI busy) are NOT stored, so they retry later.
+  @JsonIgnore
+  @Column(length=16000)
+  public String gmailSeenIdsJson;
   public Long googleLastSyncAtMillis;
   public Integer googleLastGmailAdded;
   public Integer googleLastCalendarAdded;
@@ -74,6 +82,35 @@ public class Family {
       return parsed == null ? List.of() : parsed;
     } catch (Exception e) {
       return List.of();
+    }
+  }
+
+  // Seen Gmail ids in stored order (oldest first); empty when unset.
+  public LinkedHashSet<String> seenGmailIds() {
+    if (gmailSeenIdsJson == null || gmailSeenIdsJson.isBlank()) {
+      return new LinkedHashSet<>();
+    }
+    try {
+      List<String> parsed = MAPPER.readValue(gmailSeenIdsJson,
+          new TypeReference<List<String>>() {});
+      return parsed == null ? new LinkedHashSet<>()
+          : new LinkedHashSet<>(parsed);
+    } catch (Exception e) {
+      return new LinkedHashSet<>();
+    }
+  }
+
+  // Persist seen ids, dropping the oldest beyond the cap (the Gmail
+  // query only looks back 30 days, so old ids never reappear anyway).
+  public void rememberGmailIds(Collection<String> ids, int cap) {
+    LinkedHashSet<String> seen = seenGmailIds();
+    seen.addAll(ids);
+    List<String> kept = new ArrayList<>(seen);
+    if (kept.size() > cap) kept = kept.subList(kept.size() - cap, kept.size());
+    try {
+      gmailSeenIdsJson = MAPPER.writeValueAsString(kept);
+    } catch (Exception e) {
+      gmailSeenIdsJson = "[]";
     }
   }
 
