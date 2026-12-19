@@ -1766,7 +1766,7 @@ export default function App() {
           {startMembers.length < 12 && (
             <button type="button" className="link" disabled={startBusy}
               onClick={() => setStartMembers(prev => [...prev, ""])}>
-              + Add another member
+              + Add member
             </button>
           )}
           <label>Recovery email <span className="note">(optional)</span>
@@ -2313,7 +2313,7 @@ export default function App() {
           {memberEdits.length < 12 && (
             <button type="button" className="link" disabled={membersBusy}
               onClick={() => setMemberEdits(prev => [...prev, { original: "", name: "" }])}>
-              + Add another member
+              + Add member
             </button>
           )}
           {membersError && <p className="error" role="alert">{membersError}</p>}
