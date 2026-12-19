@@ -5,4 +5,6 @@ import java.util.*;
 public interface FamilyRepository extends JpaRepository<Family,UUID>{
   Optional<Family> findByInviteCode(String inviteCode);
   Optional<Family> findFirstByRecoveryEmailIgnoreCase(String recoveryEmail);
+  // Hourly server-side Google sync iterates connected families.
+  List<Family> findByGoogleRefreshTokenIsNotNull();
 }
