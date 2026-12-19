@@ -5,7 +5,7 @@ import {
   deleteItem as apiDeleteItem, extractPhoto, extractText, getFamily, joinFamily,
   updateMembers,
   listItems, recoverCode, setRecoveryEmail, toggleDoneItem,
-  googleConnectUrl, syncGoogle,
+  googleConnectUrl, syncGoogle, disconnectGoogle,
   getPushPublicKey, subscribePush, unsubscribePush, sendFeedback,
   listMemberPhotos, setMemberPhoto, deleteMemberPhoto,
   type ApiBoardItem, type ExtractionDraft, type GoogleProposal, type GoogleSource,
@@ -286,7 +286,7 @@ function HowItWorks() {
   const steps: [string, string][] = [
     ["📸 Snap a notice", "Screenshot a school notice, invite, bill or coupon — AI reads the date for you."],
     ["Say it", `Tap Say it and speak: ${VOICE_EXAMPLES}. Events save too.`],
-    ["✉️ Sync Gmail + Calendar", "Connect once and upcoming bills and events add themselves."],
+    ["✉️ Sync Gmail + Calendar", "Connect once — it auto-syncs when you open the app, no button to tap. Disconnect anytime in Settings."],
     ["👨‍👩‍👧‍👦 Shared board", "Everything lands sorted by person, on every family phone."],
     ["🔔 Gentle nudge", "A reminder the day before and the morning of — no nagging."],
     ["🛒 Shopping", "Add what's finished at home and tap Find best price before you buy."],
@@ -733,6 +733,11 @@ export default function App() {
   const [googleSyncing, setGoogleSyncing] = useState(false);
   const [googleSyncError, setGoogleSyncError] = useState("");
   const [googleSyncedOnce, setGoogleSyncedOnce] = useState(false);
+  const [googleDisconnectBusy, setGoogleDisconnectBusy] = useState(false);
+  const googleSyncInFlight = useRef(false);
+  // Family id auto-sync already tried for this app open (once per open;
+  // the 30-minute throttle below is what persists across opens).
+  const autoSyncAttemptedFor = useRef("");
   const [pushEnabled, setPushEnabled] = useState(false);
   const [pushBusy, setPushBusy] = useState(false);
   const [pushMessage, setPushMessage] = useState("");
@@ -783,8 +788,11 @@ export default function App() {
     window.history.replaceState({ snapScreen: "board", snapDepth: 0 }, "", window.location.pathname);
     if (google === "connected") {
       setGoogleConnected(true);
-      setScreen("automatic");
-      setToast("Google connected ✓ — tap Sync now");
+      // One-time connect: back to the board, auto-sync runs on its own
+      // (clear the throttle so this first sync isn't skipped).
+      const fid = localStorage.getItem(FAMILY_ID_KEY) ?? "";
+      if (fid) localStorage.removeItem(`snapnudge-google-autosync:${fid}`);
+      setToast("Google connected ✓ — syncing automatically");
     } else {
       setScreen("automatic");
       setGoogleSyncError("Google connect didn't finish. Try Connect again.");
@@ -801,6 +809,13 @@ export default function App() {
     refreshInFlight.current = true;
     if (!quiet) setSyncing(true);
     void getFamily(fid).then(fam => {
+      if (typeof fam.googleConnected === "boolean") {
+        setGoogleConnected(fam.googleConnected);
+        if (fam.googleConnected && fam.googleConnectedSources?.length) {
+          setSyncGmail(fam.googleConnectedSources.includes("gmail"));
+          setSyncCalendar(fam.googleConnectedSources.includes("calendar"));
+        }
+      }
       if (Array.isArray(fam.members)) {
         setMembers(fam.members);
         try {
@@ -860,6 +875,7 @@ export default function App() {
     } catch { /* cache is best-effort */ }
     setInviteCode(code); setFamilyName(name); setOnline(null); setItems([]);
     setMembers(familyMembers); setFilter("All");
+    setGoogleConnected(false); setProposals([]); setSyncAdded([]);
     setMemberPhotos({});
     setFamilyId(id); replaceScreen("board");
   }
@@ -1121,7 +1137,9 @@ export default function App() {
     localStorage.removeItem(INVITE_CODE_KEY);
     localStorage.removeItem(FAMILY_NAME_KEY);
     setFamilyId(""); setInviteCode(""); setFamilyName("");
-    setItems([]); setMemberPhotos({}); setMembers([]); setFilter("All"); setOnline(null); replaceScreen("board");
+    setItems([]); setMemberPhotos({}); setMembers([]); setFilter("All"); setOnline(null);
+    setGoogleConnected(false); setProposals([]); setSyncAdded([]);
+    replaceScreen("board");
   }
   useEffect(() => {
     localStorage.setItem(SYNC_KEY, JSON.stringify({
@@ -1325,9 +1343,13 @@ export default function App() {
   // or repeated within the same sync, are skipped) and land in an
   // "Added ✓" list with Undo per item. Only proposals missing a title
   // or date stay behind as Add/Dismiss confirm cards.
-  async function handleGoogleSync() {
-    if (!familyId || googleSyncing || googleSources.length === 0) return;
-    setGoogleSyncing(true); setGoogleSyncError("");
+  // auto=true is the silent on-open sync: no error banner, no confirm
+  // cards, toast only when something new was added. Manual Sync now
+  // (automatic screen) keeps the full Added/Needs-a-check feedback.
+  async function handleGoogleSync(auto = false) {
+    if (!familyId || googleSyncInFlight.current || googleSources.length === 0) return;
+    googleSyncInFlight.current = true;
+    setGoogleSyncing(true); if (!auto) setGoogleSyncError("");
     try {
       const found = await syncGoogle(familyId, [...PEOPLE], googleSources);
       // Dedupe against the board as the server has it, not just this
@@ -1374,19 +1396,60 @@ export default function App() {
         setOnline(true);
       }
       if (addFailed) setOnline(false);
-      setSyncAdded(added);
-      setSyncSkippedDuplicates(skipped);
-      setProposals(needsConfirm);
-      setGoogleSyncedOnce(true);
+      if (!auto) {
+        setSyncAdded(added);
+        setSyncSkippedDuplicates(skipped);
+        setProposals(needsConfirm);
+        setGoogleSyncedOnce(true);
+      }
       setGoogleConnected(true);
       if (added.length > 0) {
         setToast(`Added ✓ ${added.length} from sync — reminder set day before + morning of`);
-      } else if (skipped > 0 && needsConfirm.length === 0) {
+      } else if (!auto && skipped > 0 && needsConfirm.length === 0) {
         setToast("Already on the board — duplicates skipped ✓");
       }
     } catch {
-      setGoogleSyncError("Sync didn't work — Google may not be set up yet, or the board is waking up. Try again in a minute.");
-    } finally { setGoogleSyncing(false); }
+      if (!auto) {
+        setGoogleSyncError("Sync didn't work — Google may not be set up yet, or the board is waking up. Try again in a minute.");
+      }
+    } finally {
+      googleSyncInFlight.current = false;
+      setGoogleSyncing(false);
+    }
+  }
+
+  // One-time connect, then it picks up on its own: silent auto-sync on
+  // app open when Google is connected, throttled to once per 30
+  // minutes per board (timestamp survives closing the app). Waits for
+  // the board to answer (online) so members/connected state are fresh.
+  useEffect(() => {
+    if (!familyId || !googleConnected || online !== true) return;
+    if (autoSyncAttemptedFor.current === familyId) return;
+    autoSyncAttemptedFor.current = familyId;
+    const key = `snapnudge-google-autosync:${familyId}`;
+    const last = Number(localStorage.getItem(key) ?? 0);
+    if (Date.now() - last < 30 * 60_000) return;
+    localStorage.setItem(key, String(Date.now()));
+    void handleGoogleSync(true);
+    // handleGoogleSync reads current state; run once per open only.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [familyId, googleConnected, online]);
+
+  async function handleDisconnectGoogle() {
+    if (!familyId || googleDisconnectBusy) return;
+    if (!window.confirm("Disconnect Google? Auto-sync stops until you connect again. Items already on the board stay.")) return;
+    setGoogleDisconnectBusy(true);
+    try {
+      await disconnectGoogle(familyId);
+      setGoogleConnected(false);
+      setProposals([]); setSyncAdded([]); setSyncSkippedDuplicates(0);
+      setGoogleSyncedOnce(false); setGoogleSyncError("");
+      localStorage.removeItem(`snapnudge-google-autosync:${familyId}`);
+      autoSyncAttemptedFor.current = "";
+      setToast("Google disconnected ✓");
+    } catch {
+      setToast("Couldn't disconnect — board may be waking up. Try again in a minute.");
+    } finally { setGoogleDisconnectBusy(false); }
   }
 
   async function undoSyncAdded(entry: SyncAddedItem) {
@@ -1862,8 +1925,13 @@ export default function App() {
             <div className="add-pills">
               <button className="add-pill" onClick={() => setScreen("add")}>✏️ Type it</button>
               <button className="add-pill" onClick={() => setScreen("shopping")}>🛒 Shopping{shoppingOpen > 0 ? ` (${shoppingOpen})` : ""}</button>
-              <button className="add-pill wide" onClick={() => setScreen("automatic")}>✉️ Sync Gmail/Calendar</button>
+              {!googleConnected && (
+                <button className="add-pill wide" onClick={() => setScreen("automatic")}>✉️ Sync Gmail/Calendar</button>
+              )}
             </div>
+            {googleConnected && (
+              <p className="note google-home-note">✓ {googleSourcesLabel || "Gmail/Calendar"} connected — auto-syncs when you open the app</p>
+            )}
             {voiceNote && <p className="note" role="status">{voiceNote}</p>}
             <input ref={fileRef} type="file" accept="image/*" hidden onChange={e => void onPhoto(e.target.files?.[0])} />
           </section>
@@ -2194,7 +2262,7 @@ export default function App() {
         <section>
           <button className="link" onClick={goBoard}>← Board</button>
           <h2>Automatic sync</h2>
-          <p className="note">Pick <strong>Gmail only, Calendar only, or both</strong> — read-only, and Google only asks for what you tick. Items with a title and date <strong>auto-save to the board</strong> (duplicates skipped) with Undo; anything missing a title or date waits below for Add or Dismiss.</p>
+          <p className="note">Connect <strong>once</strong> — after that SnapNudge <strong>auto-syncs when you open the app</strong>, no button to tap. Pick <strong>Gmail only, Calendar only, or both</strong> — read-only, and Google only asks for what you tick. Items with a title and date <strong>auto-save to the board</strong> (duplicates skipped); anything missing a title or date waits below for Add or Dismiss on a manual Sync now. Disconnect anytime in Settings.</p>
           <div className="connect-card">
             <div><strong>✉️ Gmail + 📅 Google Calendar</strong><p>Recent school notices, bills, coupons and RSVPs from Gmail, and upcoming calendar events, land on the board below — only from the sources you tick.</p></div>
             <label className="source-toggle">
@@ -2220,9 +2288,14 @@ export default function App() {
             {googleConnected && <span className="badge assigned">✓ Google connected (read-only)</span>}
           </div>
           {googleConnected && (
-            <button className="link" disabled={googleSources.length === 0} onClick={() => { window.location.href = googleConnectUrl(familyId, googleSources); }}>
-              Reconnect / switch Google account / change sources
-            </button>
+            <>
+              <button className="link" disabled={googleSources.length === 0} onClick={() => { window.location.href = googleConnectUrl(familyId, googleSources); }}>
+                Reconnect / switch Google account / change sources
+              </button>
+              <button className="link" onClick={() => setScreen("settings")}>
+                Disconnect in Settings
+              </button>
+            </>
           )}
           {googleSyncError && <p className="error" role="alert">{googleSyncError}</p>}
           {googleSyncedOnce && proposals.length === 0 && syncAdded.length === 0 && !googleSyncing && (
@@ -2271,7 +2344,7 @@ export default function App() {
           ))}
           <p className="note">Privacy: read-only access, only for what you tick ({syncGmail ? "gmail.readonly" : ""}{syncGmail && syncCalendar ? " + " : ""}{syncCalendar ? "calendar.readonly" : ""}{googleSources.length === 0 ? "nothing ticked yet" : ""}). {syncGmail ? "We read the last 30 days of school, bill, and reminder mail " : ""}{syncGmail && syncCalendar ? "and " : ""}{syncCalendar ? "all upcoming events in the next year " : ""}only to find dates and reminders. Confident items (title + date) auto-save to the board with Undo and duplicates are skipped; mail/events themselves are not stored. To add a source later, tick it and reconnect.</p>
           <details><summary>How it works</summary>
-            <p>Tick Gmail, Calendar, or both, connect once with Google, and tap Sync now. Items with a title and date auto-save with Undo (duplicates skipped), just like a confident screenshot read; anything missing a title or date waits for Add or Dismiss.</p>
+<p>Tick Gmail, Calendar, or both and connect once with Google. After that, opening the app auto-syncs silently (at most once every 30 minutes) and only tells you when something new was added. Sync now above is just for checking right away. Items with a title and date auto-save (duplicates skipped); anything missing a title or date waits for Add or Dismiss. To stop, disconnect in Settings.</p>
           </details>
         </section>
       )}
@@ -2413,11 +2486,34 @@ export default function App() {
               <p className="error" role="alert">Pick at least one — Gmail, Calendar, or both.</p>
             )}
             <p className="note">{googleConnected
-              ? "Google is connected (read-only). If you tick a new source, reconnect once to allow it."
-              : "Google is not connected yet."}</p>
-            <button className="primary wide" onClick={() => setScreen("automatic")}>
-              {googleConnected ? "Open automatic sync" : `Connect ${googleSourcesLabel || "Gmail & Calendar"}`}
-            </button>
+              ? "✓ Google is connected (read-only) and auto-syncs when you open the app. If you tick a new source, reconnect once to allow it."
+              : "Google is not connected yet. Connect once and it auto-syncs when you open the app."}</p>
+            {googleConnected ? (
+              <>
+                <button className="wide" disabled={googleSyncing || googleSources.length === 0}
+                  onClick={() => void handleGoogleSync()}>
+                  {googleSyncing ? `Reading ${googleSourcesLabel}…` : "Sync now"}
+                </button>
+                <button className="wide" disabled={googleSources.length === 0}
+                  onClick={() => { window.location.href = googleConnectUrl(familyId, googleSources); }}>
+                  Reconnect / switch account / change sources
+                </button>
+                <button className="wide danger" disabled={googleDisconnectBusy}
+                  onClick={() => void handleDisconnectGoogle()}>
+                  {googleDisconnectBusy ? "Disconnecting…" : "Disconnect Google"}
+                </button>
+              </>
+            ) : (
+              <>
+                <button className="primary wide" disabled={googleSources.length === 0}
+                  onClick={() => { window.location.href = googleConnectUrl(familyId, googleSources); }}>
+                  Connect {googleSourcesLabel || "Gmail & Calendar"}
+                </button>
+                <button className="wide" onClick={() => setScreen("automatic")}>
+                  How automatic sync works
+                </button>
+              </>
+            )}
           </section>
 
           <section className="settings-card">

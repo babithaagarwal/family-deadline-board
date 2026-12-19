@@ -377,3 +377,5 @@ button.shop-remind-toggle { width: 100%; min-height: 38px; padding: 7px 2px; bor
   padding: 3px 9px; font-size: 13px; }
 .shop-card button { min-height: 36px; font-size: 13px; }
 .shop-card input { min-height: 36px; }
+
+.google-home-note { margin: 8px 2px 0; text-align: center; }
