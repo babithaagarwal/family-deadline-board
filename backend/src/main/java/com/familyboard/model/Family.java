@@ -17,6 +17,13 @@ public class Family {
   @JsonIgnore
   @Column(length=4000)
   public String membersJson;
+  // One-time repair flag: the original Agarwal Pariwar board migrated
+  // with only the names found on its items (just "Aarushi"), so
+  // BoardController restores its four members once, then sets this so
+  // later Menu edits (including removals) stick. Null on old rows.
+  @JsonIgnore
+  @Column(columnDefinition = "boolean default false")
+  public Boolean membersRestored = Boolean.FALSE;
   // Parsed members, populated before every API response.
   @Transient
   public List<String> members = List.of();
