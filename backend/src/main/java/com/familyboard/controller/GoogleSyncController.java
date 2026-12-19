@@ -87,16 +87,21 @@ public class GoogleSyncController {
   // the rest.
   private static final String GMAIL_QUERY =
       "newer_than:30d (\"payment due\" OR \"amount due\" OR \"balance due\""
-      + " OR \"bill is due\" OR \"due date\" OR \"past due\" OR deadline"
-      + " OR \"permission slip\" OR \"form due\" OR \"please return\""
+      + " OR \"bill is due\" OR \"statement is ready\" OR \"statement ready\""
+      + " OR autopay OR \"minimum payment\" OR tuition OR \"due date\""
+      + " OR \"past due\" OR deadline OR \"permission slip\" OR \"form due\""
+      + " OR \"please return\" OR \"please sign\" OR \"sign and return\""
+      + " OR ParentSquare OR \"school form\" OR \"field trip\""
       + " OR \"action required\" OR appointment OR RSVP OR \"sign up by\""
-      + " OR \"registration closes\" OR \"out for delivery\""
-      + " OR \"arriving today\" OR \"arriving tomorrow\""
-      + " OR \"interview scheduled\" OR \"invitation to interview\""
-      + " OR \"schedule your interview\" OR \"phone screen\""
-      + " OR \"assessment due\""
+      + " OR \"registration closes\" OR \"registration deadline\""
+      + " OR enrollment OR \"out for delivery\" OR \"arriving today\""
+      + " OR \"arriving tomorrow\" OR \"interview scheduled\""
+      + " OR \"invitation to interview\" OR \"schedule your interview\""
+      + " OR \"phone screen\" OR \"assessment due\""
+      + " OR \"Kohl's Cash\""
       + " OR \"40% off\" OR \"45% off\" OR \"50% off\" OR \"55% off\""
       + " OR \"60% off\" OR \"70% off\" OR \"75% off\" OR \"80% off\")"
+      + " -category:social"
       + " -\"build failed\" -\"build failure\" -\"deployment ready\""
       + " -newsletter -\"job alert\" -\"job opportunity\""
       + " -\"roles closing\" -\"developer roles\""
@@ -292,15 +297,22 @@ public class GoogleSyncController {
       List<String> texts = "gmail".equals(source)
           ? gmailTexts(accessToken) : calendarTexts(accessToken);
       int kept = 0;
+      Map<String, Integer> reasons = new LinkedHashMap<>();
       for (String text : texts) {
         if ("calendar".equals(source) && knownKeys.contains(calendarKey(text))) {
+          reasons.merge("duplicate", 1, Integer::sum);
           continue;
         }
-        if (addProposal(proposals, text, source, today, people)) kept++;
+        String reason = addProposal(proposals, text, source, today, people);
+        if ("kept".equals(reason)) kept++;
+        else reasons.merge(reason, 1, Integer::sum);
       }
-      counts.put(source, Map.of(
-          "found", texts.size(), "kept", kept,
-          "skipped", texts.size() - kept));
+      Map<String, Object> sourceCounts = new LinkedHashMap<>();
+      sourceCounts.put("found", texts.size());
+      sourceCounts.put("kept", kept);
+      sourceCounts.put("skipped", texts.size() - kept);
+      sourceCounts.put("reasons", reasons);
+      counts.put(source, sourceCounts);
     }
     return new SyncOutcome(proposals, counts);
   }
@@ -469,19 +481,22 @@ public class GoogleSyncController {
   // meaningful-only: dateless, non-actionable, promo/sale/newsletter
   // and under-40%-coupon extractions are dropped here even if the AI
   // kept them. Calendar dateless items still surface as confirm cards.
-  private boolean addProposal(List<Map<String, Object>> proposals, String text,
-                              String source, String today, List<String> people) {
-    if (text == null || text.isBlank()) return false;
+  private String addProposal(List<Map<String, Object>> proposals, String text,
+                             String source, String today, List<String> people) {
+    if (text == null || text.isBlank()) return "empty";
     boolean gmail = "gmail".equals(source);
     Map<String, Object> draft =
         extraction.extractTextDraft(text, today, people, gmail);
-    if (draft == null) return false;
-    if (!todayOrFutureDate(draft.get("date"), today, gmail)) return false;
-    if (gmail && !meaningfulGmail(draft)) return false;
+    if (draft == null) return "aiFailed";
+    if (str(draft.get("title")).isBlank()) return "notMeaningful";
+    if (!todayOrFutureDate(draft.get("date"), today, gmail)) {
+      return str(draft.get("date")).isBlank() ? "noDate" : "pastDate";
+    }
+    if (gmail && !meaningfulGmail(draft)) return "filtered";
     Map<String, Object> proposal = new LinkedHashMap<>(draft);
     proposal.put("source", source);
     proposals.add(proposal);
-    return true;
+    return "kept";
   }
 
   private static boolean todayOrFutureDate(Object rawDate, String today,
@@ -510,16 +525,26 @@ public class GoogleSyncController {
     String original = title + " " + action + " " + str(draft.get("sourceText"))
         + " " + str(draft.get("location")) + " " + str(draft.get("amount"));
     String all = original.toLowerCase(Locale.ROOT);
-    if (title.isBlank() || action.isBlank()) return false;
-    if (draft.get("confidence") instanceof Number n && n.doubleValue() < 0.5) {
+    if (title.isBlank()) return false;
+    boolean core = List.of("bill", "school", "appointment", "signup", "event")
+        .contains(category);
+    if (action.isBlank() && !core) return false;
+    if (draft.get("confidence") instanceof Number n && n.doubleValue() < 0.35) {
       return false;
     }
     // Never: sales/deals/promos/newsletters/greetings, any percent.
     // A 50%-off sale is still a sale, not a coupon.
-    if (all.matches(".*(newsletter|morning edition|daily edition"
+    if (!core && all.matches(".*(newsletter|morning edition|daily edition"
         + "|happy holidays|holiday note|bus departure|free shipping"
         + "|shop now|shop the|new arrivals|sweaters?|\\bsale\\b|\\bdeals?\\b"
         + "|last day|ends today|check deals|review offer).*")) {
+      return false;
+    }
+    // Core mail dressed as a sale still drops; "last day to return the
+    // form" (school) and similar must survive.
+    if (core && all.matches(".*(% off|shop now|free shipping|sweaters?).*")
+        && !all.matches(".*(due|deadline|appointment|permission|form|rsvp"
+        + "|sign|return|register|enroll).*")) {
       return false;
     }
     // Never: build/deployment/GitHub/Render/Vercel mail, trade
@@ -562,14 +587,12 @@ public class GoogleSyncController {
       return ((expiry && (maxPct >= 40 || dollarValue)) || cashValue)
           && all.matches(".*\\b(coupon|promo code|code|cash|rewards?|credit)\\b.*");
     }
-    // Any percent-off under 40 is a promo, whatever the category.
-    if (maxPct >= 0 && maxPct < 40) return false;
-    if (List.of("bill", "school", "appointment", "signup", "event")
-        .contains(category)) {
-      return !all.matches(".*(% off|\\bshop\\b|coupon).*");
-    }
-    // "other" only for deliveries needing someone home / action.
-    return all.matches(".*(delivery|delivered|arriving|package).*");
+    if (core) return true;
+    // "other" for deliveries, plus bill/school/appointment wording the
+    // AI filed under other.
+    return all.matches(".*(delivery|delivered|arriving|package|payment due"
+        + "|amount due|balance due|bill|tuition|permission slip|form due"
+        + "|appointment|rsvp|deadline).*");
   }
 
   // Interview scheduled/invited, phone screen, assessment due, or
@@ -643,10 +666,23 @@ public class GoogleSyncController {
     return "";
   }
 
-  // First text/plain part, recursively; base64url-decoded.
+  // First text/plain part, recursively; HTML-only mail (most bills and
+  // school notices) falls back to tag-stripped text/html so dates and
+  // amounts in the body are not lost to a short snippet.
   private String bodyText(JsonNode part) {
+    String plain = bodyPart(part, "text/plain");
+    if (!plain.isBlank()) return plain;
+    String html = bodyPart(part, "text/html");
+    return html.replaceAll("(?is)<(script|style)[^>]*>.*?</\\1>", " ")
+        .replaceAll("(?i)<br\\s*/?>", "\n")
+        .replaceAll("<[^>]+>", " ")
+        .replace("&nbsp;", " ").replace("&amp;", "&")
+        .replaceAll("[ \\t]+", " ").trim();
+  }
+
+  private String bodyPart(JsonNode part, String mime) {
     if (part == null || part.isMissingNode()) return "";
-    if ("text/plain".equals(part.path("mimeType").asText())) {
+    if (mime.equals(part.path("mimeType").asText())) {
       String data = part.path("body").path("data").asText("");
       if (!data.isBlank()) {
         try {
@@ -657,7 +693,7 @@ public class GoogleSyncController {
       }
     }
     for (JsonNode child : part.path("parts")) {
-      String text = bodyText(child);
+      String text = bodyPart(child, mime);
       if (!text.isBlank()) return text;
     }
     return "";
