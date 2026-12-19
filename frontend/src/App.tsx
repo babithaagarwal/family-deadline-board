@@ -794,9 +794,13 @@ export default function App() {
   const [draft, setDraft] = useState<Draft>(emptyDraft());
   const [extracting, setExtracting] = useState(false);
   const [extractNote, setExtractNote] = useState("");
+  // Unsure photos from a multi-upload wait here and are confirmed
+  // one by one; confident ones auto-save during the batch.
+  const [confirmQueue, setConfirmQueue] = useState<Array<{ draft: Draft; note: string }>>([]);
+  const [photoProgress, setPhotoProgress] = useState<{ done: number; total: number } | null>(null);
   const [pasteText, setPasteText] = useState("");
   const [toast, setToast] = useState("");
-  const [undoItemId, setUndoItemId] = useState<string>("");
+  const [undoItemIds, setUndoItemIds] = useState<string[]>([]);
   const [googleConnected, setGoogleConnected] = useState<boolean>(() => {
     try { return Boolean(JSON.parse(localStorage.getItem(SYNC_KEY) ?? "{}").google); } catch { return false; }
   });
@@ -1383,9 +1387,9 @@ export default function App() {
   }, [googleConnected, syncGmail, syncCalendar, connectedSources]);
   useEffect(() => {
     if (!toast) return;
-    const t = setTimeout(() => { setToast(""); setUndoItemId(""); }, undoItemId ? 8000 : 3500);
+    const t = setTimeout(() => { setToast(""); setUndoItemIds([]); }, undoItemIds.length ? 8000 : 3500);
     return () => clearTimeout(t);
-  }, [toast, undoItemId]);
+  }, [toast, undoItemIds]);
 
   // Member filter shows only that member's items; Everyone items
   // appear under All only, not under every member.
@@ -1414,6 +1418,7 @@ export default function App() {
     if (confident) {
       await saveDraft(extracted, true);
     } else {
+      setConfirmQueue([]);
       setDraft(extracted);
       setScreen("confirm");
     }
@@ -1428,8 +1433,9 @@ export default function App() {
       imageUrl = photo.imageUrl;
       const result = await extractPhoto(photo.base64, photo.mimeType, iso(0), [...PEOPLE], mode);
       await handleExtraction(result, imageUrl);
-    } catch {
-      // AI unavailable/failed: manual confirm with a clear note.
+    } catch (e) {
+      // AI unavailable/failed after server retries: manual confirm,
+      // showing the server's reason (busy/unreadable/…) when it sent one.
       if (!imageUrl) imageUrl = URL.createObjectURL(file);
       setDraft({
         ...emptyDraft(), imageUrl,
@@ -1438,13 +1444,121 @@ export default function App() {
         actionNeeded: mode === "shopping" ? "Buy" : "",
         sourceText: `Photo: ${file.name}`,
       });
+      setConfirmQueue([]);
       setScreen("confirm");
-      setExtractNote("AI couldn't read this photo — check and fill the fields below.");
+      setExtractNote(e instanceof Error && e.message && !e.message.startsWith("API ")
+        ? e.message
+        : "AI couldn't read this photo — check and fill the fields below.");
     } finally {
       setExtracting(false);
       if (fileRef.current) fileRef.current.value = "";
       if (shopFileRef.current) shopFileRef.current.value = "";
     }
+  }
+
+  // Multiple photos at once: read each one in turn (sequential, so
+  // the AI service isn't hammered), auto-save the confident reads,
+  // and queue the unsure ones to confirm one by one.
+  async function onPhotos(files: FileList | null, mode?: "shopping") {
+    const list = files ? Array.from(files) : [];
+    if (list.length === 0 || extracting) return;
+    if (list.length === 1) { await onPhoto(list[0], mode); return; }
+    setExtracting(true); setExtractNote("");
+    setPhotoProgress({ done: 0, total: list.length });
+    const queue: Array<{ draft: Draft; note: string }> = [];
+    const savedIds: string[] = [];
+    try {
+      for (let i = 0; i < list.length; i++) {
+        const file = list[i];
+        let imageUrl = "";
+        try {
+          const photo = await readPhotoForExtraction(file);
+          imageUrl = photo.imageUrl;
+          const result = await extractPhoto(photo.base64, photo.mimeType, iso(0), [...PEOPLE], mode);
+          const extracted = draftFromExtraction(result, PEOPLE, imageUrl);
+          const confident = (result.confidence ?? 0) >= 0.85
+            && extracted.title.trim() !== ""
+            && (extracted.category === "shopping"
+              || /^\d{4}-\d{2}-\d{2}$/.test(result.date));
+          if (confident) {
+            const saved = await saveDraft(extracted, true, { stay: true });
+            if (saved) savedIds.push(saved.id);
+            else queue.push({ draft: extracted, note: "" });
+          } else {
+            queue.push({ draft: extracted, note: "" });
+          }
+        } catch (e) {
+          if (!imageUrl) imageUrl = URL.createObjectURL(file);
+          queue.push({
+            draft: {
+              ...emptyDraft(), imageUrl,
+              category: mode === "shopping" ? "shopping" : "school",
+              date: mode === "shopping" ? "" : iso(1),
+              actionNeeded: mode === "shopping" ? "Buy" : "",
+              sourceText: `Photo: ${file.name}`,
+            },
+            note: e instanceof Error && e.message && !e.message.startsWith("API ")
+              ? e.message
+              : "AI couldn't read this photo — check and fill the fields below.",
+          });
+        }
+        setPhotoProgress({ done: i + 1, total: list.length });
+      }
+    } finally {
+      setExtracting(false);
+      setPhotoProgress(null);
+      if (fileRef.current) fileRef.current.value = "";
+      if (shopFileRef.current) shopFileRef.current.value = "";
+    }
+    const addedNote = savedIds.length
+      ? `Added ✓ ${savedIds.length} item${savedIds.length === 1 ? "" : "s"} from photos`
+      : "";
+    if (queue.length > 0) {
+      setConfirmQueue(queue.slice(1));
+      setDraft(queue[0].draft);
+      setExtractNote(queue[0].note);
+      setScreen("confirm");
+      setUndoItemIds(savedIds);
+      setToast(addedNote
+        ? `${addedNote} — ${queue.length} need${queue.length === 1 ? "s" : ""} a check`
+        : `${queue.length} photo${queue.length === 1 ? "" : "s"} need a check`);
+    } else {
+      const landing = mode === "shopping" ? "shopping" : "board";
+      if (screenRef.current !== landing) setScreen(landing);
+      setUndoItemIds(savedIds);
+      setToast(addedNote || "No items added from those photos");
+    }
+  }
+
+  // Confirm queue: save/discard the photo on screen, then show the
+  // next unsure one; after the last, land back on the board.
+  function advanceConfirmQueue(message: string) {
+    const [next, ...rest] = confirmQueue;
+    if (next) {
+      setConfirmQueue(rest);
+      setDraft(next.draft);
+      setExtractNote(next.note);
+      setToast(`${message} — ${rest.length + 1} photo${rest.length === 0 ? "" : "s"} left to check`);
+    } else {
+      const landing = draft.category === "shopping" ? "shopping" : "board";
+      setConfirmQueue([]);
+      setDraft(emptyDraft()); setExtractNote("");
+      replaceScreen(landing);
+      setToast(message);
+    }
+  }
+  async function saveConfirmDraft() {
+    if (confirmQueue.length === 0) { await saveDraft(); return; }
+    if (!draft.title.trim()) { setToast("Give it a title first"); return; }
+    const saved = await saveDraft(draft, false, { stay: true });
+    if (saved) advanceConfirmQueue(`Saved ✓ ${saved.title}`);
+  }
+  function discardConfirmDraft() {
+    if (confirmQueue.length === 0) {
+      setDraft(emptyDraft()); setExtractNote(""); replaceScreen("board");
+      return;
+    }
+    advanceConfirmQueue("Discarded");
   }
 
   async function onPasteExtract() {
@@ -1455,6 +1569,7 @@ export default function App() {
       const result = await extractText(text, iso(0), [...PEOPLE]);
       await handleExtraction(result);
     } catch {
+      setConfirmQueue([]);
       setDraft(draftFromText(text, PEOPLE));
       setExtractNote("AI couldn't read that text — drafted from keywords instead. Check every field.");
       setScreen("confirm");
@@ -1463,8 +1578,10 @@ export default function App() {
     }
   }
 
-  async function saveDraft(toSave: Draft = draft, auto = false) {
-    if (!toSave.title.trim()) { setToast("Give it a title first"); return; }
+  async function saveDraft(
+    toSave: Draft = draft, auto = false, opts: { stay?: boolean } = {},
+  ): Promise<BoardItem | null> {
+    if (!toSave.title.trim()) { setToast("Give it a title first"); return null; }
     const localItem: BoardItem = {
       id: `item-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, title: toSave.title.trim(), person: toSave.person,
       category: toSave.category, date: toSave.date, time: toSave.time || undefined,
@@ -1491,6 +1608,8 @@ export default function App() {
       finally { setSyncing(false); }
     }
     setItems(prev => [...prev, saved]);
+    // Batch/queue saves stay put: caller handles navigation + toast.
+    if (opts.stay) return saved;
     setDraft(emptyDraft()); setPasteText(""); setExtractNote("");
     // From confirm, replace it (back skips the finished form); an
     // auto-save that lands on a different screen pushes, so back
@@ -1502,29 +1621,32 @@ export default function App() {
       setScreen(landing);
     }
     if (auto && synced) {
-      setUndoItemId(saved.id);
+      setUndoItemIds([saved.id]);
       setToast(saved.category === "shopping"
         ? `Added ✓ ${saved.title} to the shopping list`
         : `Added ✓ ${saved.title} — reminder set day before + morning of`);
     } else if (auto) {
-      setUndoItemId(saved.id);
+      setUndoItemIds([saved.id]);
       setToast(`Added ✓ ${saved.title} on this phone (offline — reminder starts once synced)`);
     } else {
-      setUndoItemId("");
+      setUndoItemIds([]);
       setToast(synced
         ? `Saved — assigned to ${assigneeLabel(toSave.assignedTo)}`
         : "Saved on this phone (offline — will need re-adding when back online)");
     }
+    return saved;
   }
 
   async function undoAutoSave() {
-    const id = undoItemId;
-    if (!id) return;
-    setUndoItemId(""); setToast("");
-    setItems(prev => prev.filter(i => i.id !== id));
-    if (!isUuid(id)) return;
-    try { await apiDeleteItem(id); setOnline(true); }
-    catch { setOnline(false); }
+    const ids = undoItemIds;
+    if (ids.length === 0) return;
+    setUndoItemIds([]); setToast("");
+    setItems(prev => prev.filter(i => !ids.includes(i.id)));
+    for (const id of ids) {
+      if (!isUuid(id)) continue;
+      try { await apiDeleteItem(id); setOnline(true); }
+      catch { setOnline(false); }
+    }
   }
 
   function updateItem(id: string, patch: Partial<BoardItem>) {
@@ -1816,7 +1938,7 @@ export default function App() {
       }, true);
       added += 1;
     }
-    if (added > 1) setUndoItemId(""); // Undo would only remove the last one
+    if (added > 1) setUndoItemIds([]); // Undo would only remove the last one
     if (added === 0) {
       setToast(`Already set ✓ ${checkDaysLabel} ${checkTimeLabel}`);
     } else if (skipped > 0) {
@@ -1878,6 +2000,7 @@ export default function App() {
       const result = await extractText(transcript, iso(0), [...PEOPLE]);
       await handleExtraction(result);
     } catch {
+      setConfirmQueue([]);
       setDraft(draftFromText(transcript, PEOPLE));
       setExtractNote("AI couldn't read that — drafted from keywords instead. Check every field.");
       setScreen("confirm");
@@ -2130,7 +2253,7 @@ export default function App() {
         {toast && (
         <div className="toast" role="status">
           {toast}
-          {undoItemId && <button className="toast-undo" onClick={() => void undoAutoSave()}>Undo</button>}
+          {undoItemIds.length > 0 && <button className="toast-undo" onClick={() => void undoAutoSave()}>Undo</button>}
         </div>
       )}
       </main>
@@ -2180,7 +2303,7 @@ export default function App() {
             <div className="upload-title">Add in seconds</div>
             <div className="row">
               <button className="primary big-btn" disabled={extracting} onClick={() => fileRef.current?.click()}>
-                {extracting ? "Reading…" : "📸 Snap it"}
+                {extracting ? (photoProgress ? `Reading ${Math.min(photoProgress.done + 1, photoProgress.total)} of ${photoProgress.total}…` : "Reading…") : "📸 Snap it"}
               </button>
               {voiceButton}
             </div>
@@ -2206,7 +2329,7 @@ export default function App() {
               <p className="note google-home-note">✓ {connectedLabel || "Gmail/Calendar"} connected — syncs hourly and notifies you, even when the app is closed</p>
             )}
             {voiceNote && <p className="note" role="status">{voiceNote}</p>}
-            <input ref={fileRef} type="file" accept="image/*" hidden onChange={e => void onPhoto(e.target.files?.[0])} />
+            <input ref={fileRef} type="file" accept="image/*" multiple hidden onChange={e => void onPhotos(e.target.files)} />
           </section>
 
           {toBuyPreview.length > 0 && (
@@ -2285,10 +2408,10 @@ export default function App() {
           <div className="upload-card">
             <div className="upload-title">📸 Screenshot or photo</div>
             <button className="primary big-btn" disabled={extracting} onClick={() => fileRef.current?.click()}>
-              {extracting ? "Reading your notice…" : "Upload photo"}
+              {extracting ? (photoProgress ? `Reading ${Math.min(photoProgress.done + 1, photoProgress.total)} of ${photoProgress.total}…` : "Reading your notice…") : "Upload photos"}
             </button>
-            <input ref={fileRef} type="file" accept="image/*" hidden onChange={e => void onPhoto(e.target.files?.[0])} />
-            <p className="note">Your photo is sent to our AI service only to read the date and reminder.</p>
+            <input ref={fileRef} type="file" accept="image/*" multiple hidden onChange={e => void onPhotos(e.target.files)} />
+            <p className="note">Pick one or many photos — each is read and saved. Your photos are sent to our AI service only to read the date and reminder.</p>
           </div>
           <div className="upload-card">
             <div className="upload-title voice-title"><MicIcon /> Voice command</div>
@@ -2313,7 +2436,7 @@ export default function App() {
       {screen === "confirm" && (
         <section>
           <button className="link" onClick={goBoard}>← Board</button>
-          <h2>Confirm details</h2>
+          <h2>Confirm details{confirmQueue.length > 0 ? ` (${confirmQueue.length + 1} to check)` : ""}</h2>
           {extracting ? (
             <p className="note" role="status">⏳ Reading your notice…</p>
           ) : draft.aiRead ? (
@@ -2326,15 +2449,18 @@ export default function App() {
           ) : (
             <p className="note">Nothing is saved until you tap Save — check every field.</p>
           )}
+          {confirmQueue.length > 0 && (
+            <p className="note">Save or discard this one to see the next photo ({confirmQueue.length} more after this).</p>
+          )}
           {extractNote && <p className="error" role="alert">{extractNote}</p>}
           {draft.sourceText && (
             <blockquote className="source"><span>Source</span>{draft.sourceText}</blockquote>
           )}
           {draftForm}
-          <button className="primary wide" disabled={extracting} onClick={() => void saveDraft()}>
-            {extracting ? "Reading your notice…" : "Save to board"}
+          <button className="primary wide" disabled={extracting} onClick={() => void saveConfirmDraft()}>
+            {extracting ? "Reading your notice…" : confirmQueue.length > 0 ? "Save & next photo" : "Save to board"}
           </button>
-          <button className="wide" onClick={() => { setDraft(emptyDraft()); setExtractNote(""); replaceScreen("board"); }}>Discard</button>
+          <button className="wide" onClick={discardConfirmDraft}>{confirmQueue.length > 0 ? "Discard & next photo" : "Discard"}</button>
         </section>
       )}
 
@@ -2465,8 +2591,8 @@ export default function App() {
               </button>
               {voiceButton}
             </div>
-            <input ref={shopFileRef} type="file" accept="image/*" hidden
-              onChange={e => void onPhoto(e.target.files?.[0], "shopping")} />
+            <input ref={shopFileRef} type="file" accept="image/*" multiple hidden
+              onChange={e => void onPhotos(e.target.files, "shopping")} />
             {voiceNote && <p className="note" role="status">{voiceNote}</p>}
           </div>
 
@@ -2883,7 +3009,7 @@ export default function App() {
       {toast && (
         <div className="toast" role="status">
           {toast}
-          {undoItemId && <button className="toast-undo" onClick={() => void undoAutoSave()}>Undo</button>}
+          {undoItemIds.length > 0 && <button className="toast-undo" onClick={() => void undoAutoSave()}>Undo</button>}
         </div>
       )}
     </main>

@@ -55,16 +55,25 @@ export interface NewBoardItem {
 
 const TIMEOUT_MS = 90_000; // covers Render free-tier cold start
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+async function request<T>(path: string, init?: RequestInit, timeoutMs = TIMEOUT_MS): Promise<T> {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const res = await fetch(`${API_BASE}${path}`, {
       ...init,
       signal: controller.signal,
       headers: { "Content-Type": "application/json", ...(init?.headers ?? {}) },
     });
-    if (!res.ok) throw new Error(`API ${res.status} on ${path}`);
+    if (!res.ok) {
+      // Surface the server's plain-language reason (e.g. AI busy) so
+      // the UI can say what happened instead of a generic failure.
+      let message = `API ${res.status} on ${path}`;
+      try {
+        const body = await res.json() as { error?: string };
+        if (body?.error) message = body.error;
+      } catch { /* keep generic message */ }
+      throw new Error(message);
+    }
     if (res.status === 204) return undefined as T;
     const text = await res.text();
     return (text ? JSON.parse(text) : undefined) as T;
@@ -172,7 +181,7 @@ export function extractPhoto(
   return request<ExtractionDraft>("/extract/photo", {
     method: "POST",
     body: JSON.stringify({ imageBase64, mimeType, today, people, mode }),
-  });
+  }, 120_000);
 }
 
 export function extractText(
@@ -181,7 +190,7 @@ export function extractText(
   return request<ExtractionDraft>("/extract/text", {
     method: "POST",
     body: JSON.stringify({ text, today, people }),
-  });
+  }, 120_000);
 }
 
 // --- Google Gmail / Calendar sync (read-only, proposals only) ---

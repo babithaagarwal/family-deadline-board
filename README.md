@@ -40,7 +40,9 @@ whole family by default, school-first, and simple enough to open for
 - Back navigation: Android system back / iPhone swipe-back returns to
   the previous in-app screen (history entry per screen); only at the
   Board does back leave the app
-- Add: photo/screenshot upload with AI extraction (Gemini) + preview,
+- Add: photo/screenshot upload (one or many at once; each photo is
+  extracted in turn, confident reads auto-save, unsure ones queue
+  to confirm one by one) with AI extraction (Gemini) + preview,
   paste-text AI extraction, manual add; heuristic/manual fallback if AI is down
 - Auto-save for confident extractions (≥0.85, title+date) with Undo;
   confirm-before-save with source text for everything else
