@@ -5,7 +5,7 @@ import {
   deleteItem as apiDeleteItem, extractPhoto, extractText, getFamily, joinFamily,
   updateMembers,
   listItems, recoverCode, setRecoveryEmail, toggleDoneItem,
-  googleConnectUrl, syncGoogle, disconnectGoogle,
+  googleConnectUrl, syncGoogle, disconnectGoogle, reportGoogleSyncResult,
   getPushPublicKey, subscribePush, unsubscribePush, sendFeedback,
   listMemberPhotos, setMemberPhoto, deleteMemberPhoto,
   type ApiBoardItem, type ExtractionDraft, type GoogleProposal, type GoogleSource,
@@ -538,20 +538,11 @@ function priceCheckLinks(title: string): { label: string; href: string }[] {
 
 interface SyncAddedItem { item: BoardItem; source: GoogleSource; }
 
-// Last sync outcome per source, shown in Settings so "connected but
-// nothing appeared" is answerable at a glance. Persisted per board.
-interface SyncSourceResult { added: number; skipped: number; found?: number; reasons?: Record<string, number>; }
-const SYNC_REASON_LABELS: Record<string, string> = {
-  duplicate: "already on board", pastDate: "past date", noDate: "no date",
-  notMeaningful: "not meaningful", filtered: "sale/promo filtered",
-  aiFailed: "couldn't read", empty: "empty",
-};
-function syncReasonsText(reasons?: Record<string, number>): string {
-  if (!reasons) return "";
-  const parts = Object.entries(reasons).filter(([, n]) => n > 0)
-    .map(([k, n]) => `${n} ${SYNC_REASON_LABELS[k] ?? k}`);
-  return parts.length ? ` (${parts.join(", ")})` : "";
-}
+// Last completed sync + how many new items it added per source,
+// shown in Settings as one short line. Server-stamped (hourly job
+// and every phone report in); the local copy is only a fallback
+// until the family record loads. A missing source was not synced.
+interface SyncSourceResult { added: number; }
 interface LastSyncResult {
   at: string; // ISO timestamp
   gmail?: SyncSourceResult;
@@ -563,6 +554,22 @@ function loadLastSync(familyId: string): LastSyncResult | null {
     const raw = localStorage.getItem(`snapnudge-last-sync:${familyId}`);
     return raw ? JSON.parse(raw) as LastSyncResult : null;
   } catch { return null; }
+}
+// The server's stamp wins over this phone's local copy when newer:
+// the hourly job and other phones sync too.
+function serverLastSync(fam: {
+  googleLastSyncAtMillis?: number | null;
+  googleLastGmailAdded?: number | null;
+  googleLastCalendarAdded?: number | null;
+}): LastSyncResult | null {
+  if (!fam.googleLastSyncAtMillis) return null;
+  return {
+    at: new Date(fam.googleLastSyncAtMillis).toISOString(),
+    ...(fam.googleLastGmailAdded != null
+      ? { gmail: { added: fam.googleLastGmailAdded } } : {}),
+    ...(fam.googleLastCalendarAdded != null
+      ? { calendar: { added: fam.googleLastCalendarAdded } } : {}),
+  };
 }
 
 interface Draft {
@@ -961,6 +968,9 @@ export default function App() {
             setSyncCalendar(fam.googleConnectedSources.includes("calendar"));
           }
         }
+        const serverSync = serverLastSync(fam);
+        if (serverSync) setLastSync(prev =>
+          !prev || serverSync.at >= prev.at ? serverSync : prev);
       }).catch(() => { /* board still loads by familyId; refresh retries */ });
     }
     if (google === "connected") {
@@ -1002,6 +1012,9 @@ export default function App() {
           setSyncCalendar(fam.googleConnectedSources.includes("calendar"));
         }
       }
+      const serverSync = serverLastSync(fam);
+      if (serverSync) setLastSync(prev =>
+        !prev || serverSync.at >= prev.at ? serverSync : prev);
       if (Array.isArray(fam.members)) {
         setMembers(fam.members);
         try {
@@ -1757,22 +1770,36 @@ export default function App() {
         setOnline(true);
       }
       if (addFailed) setOnline(false);
-      // Record the outcome for Settings (auto syncs too): per source,
-      // added vs skipped. Skipped = everything read that did not land
-      // on the board (old dates, duplicates, needs-a-check, failures).
+      // Record the outcome for Settings (auto syncs too): only the
+      // sources the server actually read (counts keys — a ticked but
+      // ungranted source was not synced and must not show "0 added"),
+      // and only items this sync newly added. Reported to the server
+      // so its stamp covers the hourly job and every phone alike.
+      const syncedSources = (Object.keys(counts) as GoogleSource[])
+        .filter(s => s === "gmail" || s === "calendar");
       const result: LastSyncResult = { at: new Date().toISOString() };
-      for (const source of googleSources) {
+      const addedBySource: Partial<Record<GoogleSource, number>> = {};
+      for (const source of syncedSources) {
         const addedHere = added.filter(a => a.source === source).length;
-        const foundHere = counts[source]?.found;
-        const skippedHere = foundHere !== undefined
-          ? Math.max(0, foundHere - addedHere)
-          : found.filter(p => p.source === source).length - addedHere;
-        result[source] = { added: addedHere, skipped: skippedHere, found: foundHere, reasons: counts[source]?.reasons };
+        addedBySource[source] = addedHere;
+        result[source] = { added: addedHere };
       }
-      setLastSync(result);
-      try {
-        localStorage.setItem(`snapnudge-last-sync:${familyId}`, JSON.stringify(result));
-      } catch { /* storage full/blocked: Settings just won't persist it */ }
+      if (syncedSources.length > 0) {
+        setLastSync(result);
+        try {
+          localStorage.setItem(`snapnudge-last-sync:${familyId}`, JSON.stringify(result));
+        } catch { /* storage full/blocked: server stamp still lands */ }
+        void reportGoogleSyncResult(familyId, addedBySource)
+          .then(({ googleLastSyncAtMillis }) => {
+            const stamped = {
+              ...result,
+              at: new Date(googleLastSyncAtMillis).toISOString(),
+            };
+            setLastSync(prev =>
+              !prev || stamped.at >= prev.at ? stamped : prev);
+          })
+          .catch(() => { /* local copy above still shows this sync */ });
+      }
       if (!auto) {
         setSyncAdded(added);
         setSyncSkippedDuplicates(skipped);
@@ -2857,7 +2884,7 @@ export default function App() {
 
           <details className="collapse-card" open>
             <summary>🔔 Phone notifications{pushEnabled ? " · On" : ""}</summary>
-            <p className="note">Get a pop-up on this phone day before + morning of, for every item not done. On iPhone: tap Share → Add to Home Screen first, open the app from the home-screen icon, then enable here (Apple only allows notifications for home-screen apps). On Android, Chrome supports both voice commands and phone notifications — just enable here and allow when asked.</p>
+            <p className="note">Reminders pop up day before + morning of. iPhone: open from the Home Screen icon first.</p>
             {pushEnabled ? (
               <button className="wide" disabled={pushBusy} onClick={() => void handleDisablePush()}>
                 {pushBusy ? "Turning off…" : "✓ Phone notifications on — tap to turn off"}
@@ -2868,7 +2895,6 @@ export default function App() {
               </button>
             )}
             {pushMessage && <p className="note" role="status">{pushMessage}</p>}
-            <p className="note">Reminders: phone notification (if enabled above) + email to recovery address, day before + morning of, for every item not done.</p>
           </details>
 
           <details className="collapse-card">
@@ -2888,7 +2914,6 @@ export default function App() {
 
           <details className="collapse-card" open>
             <summary>🔄 Gmail / Calendar sync{googleConnected ? " · Connected" : ""}</summary>
-            <p className="note">Choose what SnapNudge may read. Google only asks for the sources you tick.</p>
             <label className="source-toggle">
               <input type="checkbox" checked={syncGmail} onChange={e => setSyncGmail(e.target.checked)} />
               ✉️ Gmail — school notices, bills, coupons, RSVPs
@@ -2900,16 +2925,13 @@ export default function App() {
             {googleSources.length === 0 && (
               <p className="error" role="alert">Pick at least one — Gmail, Calendar, or both.</p>
             )}
-            <p className="note">{googleConnected
-              ? "✓ Google is connected (read-only) and syncs hourly on its own, notifying you when something new lands — even when the app is closed. If you tick a new source, reconnect once to allow it."
-              : "Google is not connected yet. Connect once and it syncs hourly on its own, even when the app is closed."}</p>
-            {lastSync && (
+            {googleConnected && lastSync && (
               <p className="note" role="status">
                 Last sync {new Date(lastSync.at).toLocaleString([], {
                   month: "short", day: "numeric", hour: "numeric", minute: "2-digit",
-                })}:
-                {lastSync.gmail && <> ✉️ Gmail {lastSync.gmail.added} added, {lastSync.gmail.skipped} skipped{lastSync.gmail.found !== undefined ? ` (of ${lastSync.gmail.found} read)` : ""}{syncReasonsText(lastSync.gmail.reasons)}.</>}
-                {lastSync.calendar && <> 📅 Calendar {lastSync.calendar.added} added, {lastSync.calendar.skipped} skipped{lastSync.calendar.found !== undefined ? ` (of ${lastSync.calendar.found} read)` : ""}{syncReasonsText(lastSync.calendar.reasons)}.</>}
+                })}
+                {lastSync.gmail && <> · ✉️ Gmail {lastSync.gmail.added} added</>}
+                {lastSync.calendar && <> · 📅 Calendar {lastSync.calendar.added} added</>}
               </p>
             )}
             {googleConnected ? (
