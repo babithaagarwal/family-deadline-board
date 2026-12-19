@@ -22,15 +22,18 @@ public class ReminderService {
   private static final DateTimeFormatter TIME_FMT = DateTimeFormatter.ofPattern("h:mm a");
 
   private final BoardItemRepository items;
+  private final RoutineRepository routines;
   private final FamilyRepository families;
   private final RecoveryMailService mail;
   private final PushNotificationService push;
   private final ZoneId zone;
 
-  public ReminderService(BoardItemRepository items, FamilyRepository families,
+  public ReminderService(BoardItemRepository items, RoutineRepository routines,
+      FamilyRepository families,
       RecoveryMailService mail, PushNotificationService push,
       @Value("${REMINDER_TIMEZONE:America/Chicago}") String timezone) {
     this.items = items;
+    this.routines = routines;
     this.families = families;
     this.mail = mail;
     this.push = push;
@@ -59,6 +62,38 @@ public class ReminderService {
           item.reminderMorningSent = Boolean.TRUE;
           items.save(item);
         }
+      }
+    }
+  }
+
+  // Routine reminders (medicine, vitamins, pregnancy, habits): push
+  // only — a daily email would be clutter — once per scheduled day, at
+  // or after the routine's time, skipped once ticked for today. The
+  // hourly job means the pop-up can land up to an hour after the time.
+  @Scheduled(fixedRate = 3_600_000, initialDelay = 90_000)
+  public void sendRoutineReminders() {
+    LocalDate today = LocalDate.now(zone);
+    LocalTime now = LocalTime.now(zone);
+    for (Routine r : routines.findAll()) {
+      if (!Boolean.TRUE.equals(r.reminder) || r.time == null) continue;
+      if (today.equals(r.lastDoneDate) || today.equals(r.lastReminderDate)) continue;
+      if (now.isBefore(r.time)) continue;
+      boolean due = !"weekly".equals(r.schedule)
+          || (r.daysOfWeek != null && Arrays.stream(r.daysOfWeek.split(","))
+              .map(String::trim)
+              .anyMatch(d -> d.equals(String.valueOf(today.getDayOfWeek().getValue()))));
+      if (!due) continue;
+      String person = r.person == null || r.person.isBlank()
+          || "Everyone".equals(r.person) ? "" : " · " + r.person;
+      int sent = push.sendToFamily(r.familyId,
+          "🔁 " + r.title + person,
+          r.title + person + " — tick it in SnapNudge when done ✓",
+          "https://snapnudge.vercel.app/");
+      if (sent > 0) {
+        r.lastReminderDate = today;
+        routines.save(r);
+        log.info("Routine reminder sent for {} to family {} (pushDevices={})",
+            r.title, r.familyId, sent);
       }
     }
   }

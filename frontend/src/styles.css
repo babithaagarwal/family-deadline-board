@@ -452,3 +452,26 @@ button.nav-btn .nav-icon { font-size:16px; }
 .privacy-start-link a { color: #14708c; font-weight: 600; }
 
 .tobuy-head-row{display:flex;justify-content:space-between;align-items:center;gap:8px}.tobuy-toggle{background:none;border:0;font-weight:700;font-size:14px;padding:2px 0;cursor:pointer;color:#1f2933}.tobuy-open{background:none;border:0;color:#14708c;font-weight:600;font-size:13px;cursor:pointer;padding:2px 0}
+
+/* Routines: collapsed board section, tick today + streak */
+section.routines-preview{display:flex;flex-direction:column;gap:4px;background:#fff;border:1px solid #e2e6ea;border-radius:11px;padding:8px 10px;margin:2px 0 8px}
+.routine-row{display:flex;align-items:center;gap:4px;padding:2px 0}
+.routine-row.not-due{opacity:.55}
+.routine-row .shop-check{width:40px;height:40px;min-height:40px}
+.routine-row .shop-check:disabled{opacity:.5}
+.routine-main{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px}
+.routine-name{font-weight:600;font-size:14px;overflow-wrap:anywhere}
+.routine-name.done{text-decoration:line-through;color:#5f6b76}
+.routine-sub{display:flex;align-items:center;gap:4px;flex-wrap:wrap;color:#5f6b76;font-size:12.5px}
+.routine-empty{margin:4px 0}
+.routine-add{border-top:1px solid #eef1f3;margin-top:6px;padding-top:8px;display:flex;flex-direction:column;gap:7px}
+.routine-add .chips{margin:0}
+.routine-templates{flex-wrap:wrap}
+.routine-form-row{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.routine-form-row label{min-width:0}
+.routine-form-row input[type="time"]{-webkit-appearance:none;appearance:none;width:100%;text-align:left}
+label.routine-reminder-toggle{flex-direction:row;align-items:center;gap:6px;font-size:13px;font-weight:600;cursor:pointer}
+label.routine-reminder-toggle input{width:auto;min-height:0;padding:0}
+.routine-add .check-days{margin:0}
+.routine-add button.primary.wide{margin-top:0}
+.routine-note{margin:0}

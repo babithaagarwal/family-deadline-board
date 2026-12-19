@@ -321,3 +321,51 @@ export function sendFeedback(
     }),
   });
 }
+
+// --- Routines (daily/weekly medicine, vitamins, pregnancy, habits) ---
+export interface ApiRoutine {
+  id: string;
+  familyId?: string;
+  title: string;
+  person?: string | null;
+  kind?: string | null; // medicine|vitamin|pregnancy|kids|habit|other
+  schedule?: string | null; // daily|weekly
+  daysOfWeek?: string | null; // weekly: ISO days csv, 1=Mon … 7=Sun
+  time?: string | number[] | null;
+  reminder?: boolean | null;
+  lastDoneDate?: string | number[] | null;
+  streak?: number | null;
+}
+
+export interface NewRoutine {
+  title: string;
+  person: string;
+  kind: string;
+  schedule: "daily" | "weekly";
+  daysOfWeek?: string;
+  time?: string; // HH:mm
+  reminder: boolean;
+}
+
+export function listRoutines(familyId: string): Promise<ApiRoutine[]> {
+  return request<ApiRoutine[]>(`/families/${familyId}/routines`);
+}
+
+export function addRoutine(familyId: string, routine: NewRoutine): Promise<ApiRoutine> {
+  return request<ApiRoutine>(`/families/${familyId}/routines`, {
+    method: "POST",
+    body: JSON.stringify(routine),
+  });
+}
+
+// Tick/untick for the phone's local today (yyyy-mm-dd).
+export function tickRoutine(id: string, date: string): Promise<ApiRoutine> {
+  return request<ApiRoutine>(`/routines/${id}/tick`, {
+    method: "PATCH",
+    body: JSON.stringify({ date }),
+  });
+}
+
+export function deleteRoutine(id: string): Promise<void> {
+  return request<void>(`/routines/${id}`, { method: "DELETE" });
+}

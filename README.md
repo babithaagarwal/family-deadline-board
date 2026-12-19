@@ -22,7 +22,7 @@ whole family by default, school-first, and simple enough to open for
 2. Family members open the link and log in with that code — same board,
    assignments sync across phones.
 3. Add an item by screenshot/photo, pasted text, or manual entry.
-4. Confident AI reads (confidence ≥ 0.85 with a title and date — invites
+4. AI reads with a title and date (confidence ≥ 0.5 — invites
    especially) auto-save straight to the board with an Undo toast.
    Anything less certain goes to a confirm screen with source text and
    editable fields, and saves only when you tap Save.
@@ -41,10 +41,10 @@ whole family by default, school-first, and simple enough to open for
   the previous in-app screen (history entry per screen); only at the
   Board does back leave the app
 - Add: photo/screenshot upload (one or many at once; each photo is
-  extracted in turn, confident reads auto-save, unsure ones queue
+  extracted in turn, title+date reads auto-save, unsure ones queue
   to confirm one by one) with AI extraction (Gemini) + preview,
   paste-text AI extraction, manual add; heuristic/manual fallback if AI is down
-- Auto-save for confident extractions (≥0.85, title+date) with Undo;
+- Auto-save for extractions with title+date (≥0.5 confidence) with Undo;
   confirm-before-save with source text for everything else
 - Item detail: assign to one or more members (checkbox chips; Everyone = whole family), mark done, delete
 - Menu (☰, family only, collapsible sections): How it works, family
@@ -65,7 +65,7 @@ whole family by default, school-first, and simple enough to open for
   and when only one is connected home shows e.g. "✓ Calendar
   connected" plus a Connect Gmail button). Sync now is the
   manual check; both auto-save dates and reminders from the ticked sources
-  (Gmail: last 30 days, max 50, meaningful only — bills/payment due, school deadlines/forms, appointments, RSVP/sign-ups, deliveries needing action, real coupons only (40%+ or dollar-value cash/rewards with expiry), real applied-job interviews/action-required with company + date; sales/promos/newsletters/holiday notes, job alerts/opportunities, build/deployment/GitHub/Render mail and trade confirmations skipped and existing such clutter auto-deleted any date, strictly today/future dates, past synced items auto-delete daily, per-source found/kept/skipped logged server-side and last-sync added/skipped shown in Settings;
+  (Gmail: last 30 days, meaningful only; already-extracted message ids are remembered and skipped, at most 10 new messages extract per sync and hourly sync yields AI quota to photo reads, so snapping an invite is never starved by the inbox; Calendar events parse directly with no AI call — bills/payment due, school deadlines/forms, appointments, RSVP/sign-ups, deliveries needing action, real coupons only (40%+ or dollar-value cash/rewards with expiry), real applied-job interviews/action-required with company + date; sales/promos/newsletters/holiday notes, job alerts/opportunities, build/deployment/GitHub/Render mail and trade confirmations skipped and existing such clutter auto-deleted any date, strictly today/future dates, past synced items auto-delete daily, per-source found/kept/skipped logged server-side and last-sync added/skipped shown in Settings;
   Calendar: all upcoming events in the next 365 days, paginated) that
   have a title + valid date (duplicates already on the board skipped,
   "Added ✓" list with Undo per item); items missing a title or date
@@ -77,7 +77,7 @@ whole family by default, school-first, and simple enough to open for
   Quick-add name + qty, assign a buyer, check off when bought; frequent
   staples as one-tap chips (milk, eggs, bread, rice, dal, oil, soap,
   detergent…; bought items join the chips); snap a photo of an empty
-  item/receipt and AI reads the item (confident reads auto-save with
+  item/receipt and AI reads the item (title+date reads auto-save with
   Undo). "Remind me to check" lets you pick multiple days + a time and
   creates one "Check what's finished at home" item per selected day
   (no duplicates) so the existing
@@ -91,6 +91,14 @@ whole family by default, school-first, and simple enough to open for
   expands buyer chips + "🔎" best-price search links
   (Google Shopping, Walmart, Target, Amazon; quantity stripped from
   the title) opening in a new tab to compare price, delivery and pickup
+- Routines (🔁, collapsed section on Board home): daily/weekly
+  medicine, vitamins, pregnancy care, kids' habits and other habits,
+  per person, with a time and optional phone-notification reminder
+  (push only, once per scheduled day at/after the time, skipped once
+  ticked). Tick today on any family phone; streak counts consecutive
+  scheduled days ticked. Templates: Medicine / Vitamin / Pregnancy /
+  Kids / Habit prefill the add form. Member renames carry routines
+  over; removed members' routines fall back to Everyone
 - Voice commands (🎤 on Board/Add/Shopping, Web Speech API):
   "add milk", "add eggs to shopping", "remind tomorrow 9" go through
   the same AI text extraction (auto-save when confident, confirm
@@ -163,6 +171,9 @@ The frontend talks to the live API by default; override with
 | POST | `/api/push/subscribe` | Save a device push subscription for a family (upsert by endpoint) |
 | POST | `/api/push/unsubscribe` | Remove a device push subscription by endpoint |
 | GET/PUT/DELETE | `/api/families/{id}/photos[/{person}]` | Family member avatar photos (small JPEG data URL per person) |
+| GET/POST | `/api/families/{familyId}/routines` | List / add routines (`{title, person, kind, schedule: daily\|weekly, daysOfWeek?, time?, reminder}`) |
+| PATCH | `/api/routines/{id}/tick` | Tick/untick a routine for a day (`{date}` = phone's local today); updates streak |
+| DELETE | `/api/routines/{id}` | Delete routine |
 | POST | `/api/feedback` | Send a help/suggestion message to Babitha by email (`{message, name?, email?}`) |
 
 ## Privacy

@@ -8,7 +8,8 @@ import {
   googleConnectUrl, syncGoogle, disconnectGoogle, reportGoogleSyncResult,
   getPushPublicKey, subscribePush, unsubscribePush, sendFeedback,
   listMemberPhotos, setMemberPhoto, deleteMemberPhoto,
-  type ApiBoardItem, type ExtractionDraft, type GoogleProposal, type GoogleSource,
+  listRoutines, addRoutine, tickRoutine, deleteRoutine,
+  type ApiBoardItem, type ApiRoutine, type ExtractionDraft, type GoogleProposal, type GoogleSource,
 } from "./api/client";
 
 type Person = string; // a family member name, or "Everyone"
@@ -28,6 +29,58 @@ interface BoardItem {
   assignedTo?: string;
   done: boolean;
   sourceText?: string;
+}
+
+type RoutineKind = "medicine" | "vitamin" | "pregnancy" | "kids" | "habit" | "other";
+interface Routine {
+  id: string;
+  title: string;
+  person: string;
+  kind: RoutineKind;
+  schedule: "daily" | "weekly";
+  daysOfWeek: number[]; // ISO 1=Mon … 7=Sun, weekly only
+  time?: string; // HH:mm
+  reminder: boolean;
+  lastDoneDate?: string; // yyyy-mm-dd
+  streak: number;
+}
+const ROUTINE_KINDS: { kind: RoutineKind; label: string; example: string }[] = [
+  { kind: "medicine", label: "💊 Medicine", example: "Take medicine" },
+  { kind: "vitamin", label: "🌿 Vitamin", example: "Take vitamin" },
+  { kind: "pregnancy", label: "🤰 Pregnancy", example: "Prenatal vitamin" },
+  { kind: "kids", label: "🧒 Kids", example: "Kids vitamin" },
+  { kind: "habit", label: "🏃 Habit", example: "Walk 20 minutes" },
+];
+const routineKindLabel = (kind: RoutineKind) =>
+  ROUTINE_KINDS.find(k => k.kind === kind)?.label ?? "🔁 Routine";
+const DAY_LABELS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]; // ISO 1..7
+function isoDayOfWeek(dateStr: string): number {
+  const day = new Date(dateStr + "T12:00:00").getDay(); // 0=Sun
+  return day === 0 ? 7 : day;
+}
+const routineDueOn = (r: Routine, dateStr: string) =>
+  r.schedule === "daily" || r.daysOfWeek.includes(isoDayOfWeek(dateStr));
+function previousRoutineDue(r: Routine, dateStr: string): string {
+  for (let i = 1; i <= 7; i++) {
+    const d = new Date(dateStr + "T12:00:00");
+    d.setDate(d.getDate() - i);
+    const s = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+    if (routineDueOn(r, s)) return s;
+  }
+  return "";
+}
+// Streak still counts while today is pending (last tick was the
+// previous scheduled day), but not after a missed scheduled day.
+function routineStreak(r: Routine, today: string): number {
+  if (!r.lastDoneDate || r.streak <= 0) return 0;
+  if (r.lastDoneDate === today) return r.streak;
+  return r.lastDoneDate === previousRoutineDue(r, today) ? r.streak : 0;
+}
+function prettyTime(time?: string): string {
+  if (!time) return "";
+  const [h, m] = time.split(":").map(Number);
+  const suffix = h >= 12 ? "PM" : "AM";
+  return `${h % 12 === 0 ? 12 : h % 12}:${String(m).padStart(2, "0")} ${suffix}`;
 }
 
 // Web Speech API (Chrome/Edge/Android; iOS Safari support is spotty —
@@ -292,6 +345,7 @@ function HowItWorks() {
     ["👨‍👩‍👧‍👦 Shared board", "Everything lands sorted by person, on every family phone."],
     ["🔔 Gentle nudge", "A reminder the day before and the morning of — no nagging."],
     ["🛒 Shopping", "Add what's finished at home and tap Find best price before you buy."],
+    ["🔁 Routines", "Daily/weekly medicine, vitamins, pregnancy care and habits — tick today, keep the streak."],
   ];
   return (
     <div className="how-steps">
@@ -366,7 +420,7 @@ function PrivacyTermsCard({ id }: { id?: string }) {
       <p className="note">Plain language, updated Dec 19, 2026.</p>
 
       <h3>What SnapNudge stores</h3>
-      <p className="note">Your board items, member names and photos, recovery email if you add one, notification subscription if you enable it, and your Google connection if you connect one. Anyone with your family code can see and change the board, so share the code only with your family.</p>
+      <p className="note">Your board items, routines, member names and photos, recovery email if you add one, notification subscription if you enable it, and your Google connection if you connect one. Anyone with your family code can see and change the board, so share the code only with your family.</p>
 
       <h3>Gmail and Calendar</h3>
       <p className="note">Connecting is optional and <strong>read-only</strong>. Google asks only for Gmail, Calendar, or both — whichever you tick. SnapNudge reads recent mail and upcoming calendar events to find dates and reminders, then saves the extracted item to your board. It does not store your mail or calendar events, and it cannot send, edit, or delete them. Disconnect anytime in Settings; you can also remove access in your Google Account.</p>
@@ -468,6 +522,30 @@ function toBoardItem(api: ApiBoardItem): BoardItem {
     done: Boolean(api.done),
     sourceText: api.sourceText ?? undefined,
   };
+}
+
+function toRoutine(api: ApiRoutine): Routine {
+  const kinds: RoutineKind[] = ["medicine", "vitamin", "pregnancy", "kids", "habit", "other"];
+  return {
+    id: api.id,
+    title: api.title ?? "",
+    person: api.person ?? "Everyone",
+    kind: kinds.includes(api.kind as RoutineKind) ? (api.kind as RoutineKind) : "other",
+    schedule: api.schedule === "weekly" ? "weekly" : "daily",
+    daysOfWeek: (api.daysOfWeek ?? "").split(",")
+      .map(d => parseInt(d.trim(), 10)).filter(d => d >= 1 && d <= 7),
+    time: normalizeTime(api.time),
+    reminder: api.reminder !== false,
+    lastDoneDate: normalizeDate(api.lastDoneDate) || undefined,
+    streak: api.streak ?? 0,
+  };
+}
+function loadCachedRoutines(familyId: string): Routine[] {
+  try {
+    const raw = localStorage.getItem(`snapnudge-routines:${familyId}`);
+    if (raw) return JSON.parse(raw) as Routine[];
+  } catch { /* fall through */ }
+  return [];
 }
 
 // Draft times may be free text ("12:15pm"); convert to 24h HH:mm for the
@@ -797,6 +875,17 @@ export default function App() {
   const [startError, setStartError] = useState("");
   const [filter, setFilter] = useState<Person | "All">("All");
   const [toBuyOpen, setToBuyOpen] = useState(true);
+  const [routines, setRoutines] = useState<Routine[]>(() =>
+    familyId ? loadCachedRoutines(familyId) : []);
+  const [routinesOpen, setRoutinesOpen] = useState(false);
+  const [routineBusy, setRoutineBusy] = useState(false);
+  const [routineTitle, setRoutineTitle] = useState("");
+  const [routinePerson, setRoutinePerson] = useState<string>("Everyone");
+  const [routineKind, setRoutineKind] = useState<RoutineKind>("medicine");
+  const [routineSchedule, setRoutineSchedule] = useState<"daily" | "weekly">("daily");
+  const [routineDays, setRoutineDays] = useState<number[]>([1, 3, 5]);
+  const [routineTime, setRoutineTime] = useState("08:00");
+  const [routineReminder, setRoutineReminder] = useState(true);
   const [selectedId, setSelectedId] = useState<string>("");
   const [draft, setDraft] = useState<Draft>(emptyDraft());
   const [extracting, setExtracting] = useState(false);
@@ -996,6 +1085,13 @@ export default function App() {
   useEffect(() => {
     if (familyId) localStorage.setItem(`${STORAGE_KEY}:${familyId}`, JSON.stringify(items));
   }, [items, familyId]);
+  useEffect(() => {
+    if (familyId) {
+      try {
+        localStorage.setItem(`snapnudge-routines:${familyId}`, JSON.stringify(routines));
+      } catch { /* cache is best-effort */ }
+    }
+  }, [routines, familyId]);
 
   const refreshItems = useCallback(async (fid: string, quiet = false) => {
     if (refreshInFlight.current) return;
@@ -1038,6 +1134,9 @@ export default function App() {
         return merged;
       });
     }).catch(() => { /* keep cached photos */ });
+    void listRoutines(fid).then(list => {
+      setRoutines(list.map(toRoutine));
+    }).catch(() => { /* keep cached routines; older backend has none */ });
     try {
       const apiItems = await listItems(fid);
       setItems(apiItems.map(toBoardItem));
@@ -1087,6 +1186,7 @@ export default function App() {
     } catch { /* cache is best-effort */ }
     setInviteCode(code); setFamilyName(name); setOnline(null);
     setItems(loadCachedItems(id));
+    setRoutines(loadCachedRoutines(id)); setRoutinesOpen(false);
     setMembers(familyMembers); setFilter("All");
     setGoogleConnected(googleConnectedAfter); setConnectedSources([]);
     setProposals([]); setSyncAdded([]); setLastSync(loadLastSync(id));
@@ -1388,7 +1488,7 @@ export default function App() {
     localStorage.removeItem(INVITE_CODE_KEY);
     localStorage.removeItem(FAMILY_NAME_KEY);
     setFamilyId(""); setInviteCode(""); setFamilyName("");
-    setItems([]); setMemberPhotos({}); setMembers([]); setFilter("All"); setOnline(null);
+    setItems([]); setRoutines([]); setMemberPhotos({}); setMembers([]); setFilter("All"); setOnline(null);
     setGoogleConnected(false); setConnectedSources([]); setProposals([]); setSyncAdded([]); setLastSync(null);
     replaceScreen("board");
   }
@@ -1419,12 +1519,85 @@ export default function App() {
   const toBuyPreview = shoppingItems.filter(i => !i.done
     && i.title !== "Check what's finished at home");
   const shoppingBought = shoppingItems.filter(i => i.done);
+  const todayStr = iso(0);
+  // Member filter applies to routines too; Everyone routines show under All.
+  const visibleRoutines = routines
+    .filter(r => filter === "All" || r.person === filter)
+    .sort((a, b) =>
+      Number(routineDueOn(b, todayStr)) - Number(routineDueOn(a, todayStr))
+      || (a.time ?? "").localeCompare(b.time ?? "")
+      || a.title.localeCompare(b.title));
+  const routinesDueToday = visibleRoutines.filter(r => routineDueOn(r, todayStr));
+  const routinesDoneToday = routinesDueToday
+    .filter(r => r.lastDoneDate === todayStr).length;
 
-  // Confident AI reads (invites especially) save straight to the board
-  // with an Undo toast; anything shaky still goes to confirm first.
+  async function handleAddRoutine() {
+    const title = routineTitle.trim();
+    if (!title) { setToast("Give the routine a name first"); return; }
+    if (routineSchedule === "weekly" && routineDays.length === 0) {
+      setToast("Pick at least one day of the week"); return;
+    }
+    if (!familyId || routineBusy) return;
+    setRoutineBusy(true);
+    try {
+      const created = await addRoutine(familyId, {
+        title, person: routinePerson, kind: routineKind,
+        schedule: routineSchedule,
+        daysOfWeek: routineSchedule === "weekly"
+          ? [...routineDays].sort((a, b) => a - b).join(",") : undefined,
+        time: routineTime || undefined, reminder: routineReminder,
+      });
+      setRoutines(prev => [...prev, toRoutine(created)]);
+      setRoutineTitle("");
+      setToast(`Routine added ✓ ${title}`);
+      setOnline(true);
+    } catch {
+      setToast("Couldn't add the routine — board may be waking up, try again");
+    } finally { setRoutineBusy(false); }
+  }
+
+  async function handleTickRoutine(routine: Routine) {
+    if (!routineDueOn(routine, todayStr)) return;
+    // Optimistic tick/untick with the same streak rule as the backend.
+    const doneToday = routine.lastDoneDate === todayStr;
+    const optimistic: Routine = doneToday
+      ? { ...routine, streak: Math.max(0, routine.streak - 1),
+          lastDoneDate: routine.streak > 1
+            ? previousRoutineDue(routine, todayStr) : undefined }
+      : { ...routine,
+          streak: routine.lastDoneDate === previousRoutineDue(routine, todayStr)
+            ? routine.streak + 1 : 1,
+          lastDoneDate: todayStr };
+    setRoutines(prev => prev.map(r => r.id === routine.id ? optimistic : r));
+    if (!doneToday) {
+      setToast(optimistic.streak > 1
+        ? `Done ✓ ${routine.title} — 🔥 ${optimistic.streak} in a row`
+        : `Done ✓ ${routine.title}`);
+    }
+    if (!isUuid(routine.id)) return;
+    try {
+      const saved = await tickRoutine(routine.id, todayStr);
+      setRoutines(prev => prev.map(r => r.id === routine.id ? toRoutine(saved) : r));
+      setOnline(true);
+    } catch { setOnline(false); }
+  }
+
+  async function handleDeleteRoutine(routine: Routine) {
+    if (!window.confirm(`Delete routine "${routine.title}"?`)) return;
+    setRoutines(prev => prev.filter(r => r.id !== routine.id));
+    setToast("Routine deleted");
+    if (!isUuid(routine.id)) return;
+    try { await deleteRoutine(routine.id); setOnline(true); }
+    catch { setOnline(false); }
+  }
+
+  // Photo reads with a title + date auto-save straight to the board
+  // (Undo toast) even at moderate confidence — uploading a photo
+  // should just add the event; only missing title/date or a very
+  // unsure read (<0.5) goes to confirm first.
   async function handleExtraction(result: ExtractionDraft, imageUrl?: string) {
     const extracted = draftFromExtraction(result, PEOPLE, imageUrl);
-    const confident = (result.confidence ?? 0) >= 0.85
+    const confident = (result.confidence ?? 0) >= 0.5
       && extracted.title.trim() !== ""
       && (extracted.category === "shopping"
         || /^\d{4}-\d{2}-\d{2}$/.test(result.date));
@@ -1470,7 +1643,7 @@ export default function App() {
   }
 
   // Multiple photos at once: read each one in turn (sequential, so
-  // the AI service isn't hammered), auto-save the confident reads,
+  // the AI service isn't hammered), auto-save the title+date reads,
   // and queue the unsure ones to confirm one by one.
   async function onPhotos(files: FileList | null, mode?: "shopping") {
     const list = files ? Array.from(files) : [];
@@ -1489,7 +1662,7 @@ export default function App() {
           imageUrl = photo.imageUrl;
           const result = await extractPhoto(photo.base64, photo.mimeType, iso(0), [...PEOPLE], mode);
           const extracted = draftFromExtraction(result, PEOPLE, imageUrl);
-          const confident = (result.confidence ?? 0) >= 0.85
+          const confident = (result.confidence ?? 0) >= 0.5
             && extracted.title.trim() !== ""
             && (extracted.category === "shopping"
               || /^\d{4}-\d{2}-\d{2}$/.test(result.date));
@@ -2391,6 +2564,142 @@ export default function App() {
               );
             })}
           </nav>
+
+          <section className="routines-preview">
+            <div className="tobuy-head-row">
+              <button className="tobuy-toggle" aria-expanded={routinesOpen}
+                onClick={() => setRoutinesOpen(o => !o)}>
+                🔁 Routines{routinesDueToday.length > 0
+                  ? ` (${routinesDoneToday}/${routinesDueToday.length} done today)`
+                  : visibleRoutines.length > 0 ? ` (${visibleRoutines.length})` : ""}
+                {" "}<span aria-hidden="true">{routinesOpen ? "▾" : "▸"}</span>
+              </button>
+              {!routinesOpen && routinesDueToday.length > routinesDoneToday && (
+                <span className="tobuy-more">
+                  {routinesDueToday.length - routinesDoneToday} to tick
+                </span>
+              )}
+            </div>
+            {routinesOpen && (
+              <>
+                {visibleRoutines.length === 0 && (
+                  <p className="note routine-empty">
+                    Medicine, vitamins, pregnancy care, kids' habits —
+                    add one below and tick it each day.
+                  </p>
+                )}
+                {visibleRoutines.map(routine => {
+                  const due = routineDueOn(routine, todayStr);
+                  const doneToday = routine.lastDoneDate === todayStr;
+                  const streak = routineStreak(routine, todayStr);
+                  return (
+                    <div key={routine.id}
+                      className={due ? "routine-row" : "routine-row not-due"}>
+                      <button className={doneToday ? "shop-check checked" : "shop-check"}
+                        disabled={!due}
+                        aria-pressed={doneToday}
+                        aria-label={due
+                          ? `${doneToday ? "Untick" : "Tick"} ${routine.title} for today`
+                          : `${routine.title} is not due today`}
+                        onClick={() => void handleTickRoutine(routine)}>
+                        {doneToday ? "☑" : "☐"}
+                      </button>
+                      <div className="routine-main">
+                        <span className={doneToday ? "routine-name done" : "routine-name"}>
+                          {routine.title}
+                        </span>
+                        <span className="routine-sub">
+                          <PersonAvatar name={routine.person} small
+                            photo={memberPhotos[routine.person]} />
+                          {routine.person} · {routineKindLabel(routine.kind)}
+                          {" · "}{routine.schedule === "daily" ? "Daily"
+                            : routine.daysOfWeek.map(d => DAY_LABELS[d - 1]).join(", ")}
+                          {routine.time ? ` · ${prettyTime(routine.time)}` : ""}
+                          {routine.reminder && routine.time ? " 🔔" : ""}
+                          {streak > 1 ? ` · 🔥 ${streak} in a row` : ""}
+                          {!due ? " · not today" : ""}
+                        </span>
+                      </div>
+                      <button className="shop-icon danger-icon"
+                        aria-label={`Delete routine ${routine.title}`}
+                        onClick={() => void handleDeleteRoutine(routine)}>🗑</button>
+                    </div>
+                  );
+                })}
+                <div className="routine-add">
+                  <div className="chips compact routine-templates" role="group"
+                    aria-label="Routine templates">
+                    {ROUTINE_KINDS.map(t => (
+                      <button key={t.kind} type="button"
+                        aria-pressed={routineKind === t.kind}
+                        className={routineKind === t.kind ? "chip active" : "chip"}
+                        onClick={() => {
+                          setRoutineKind(t.kind);
+                          if (!routineTitle.trim()) setRoutineTitle(t.example);
+                        }}>{t.label}</button>
+                    ))}
+                  </div>
+                  <input value={routineTitle} maxLength={80}
+                    placeholder="e.g. Take medicine, Prenatal vitamin, Brush teeth"
+                    aria-label="Routine name"
+                    onChange={e => setRoutineTitle(e.target.value)} />
+                  <div className="row routine-form-row">
+                    <label>Who
+                      <select value={routinePerson}
+                        onChange={e => setRoutinePerson(e.target.value)}>
+                        {PEOPLE.map(person => (
+                          <option key={person} value={person}>{person}</option>
+                        ))}
+                      </select>
+                    </label>
+                    <label>Time
+                      <input type="time" value={routineTime}
+                        onChange={e => setRoutineTime(e.target.value)} />
+                    </label>
+                  </div>
+                  <div className="chips compact" role="group" aria-label="How often">
+                    {(["daily", "weekly"] as const).map(schedule => (
+                      <button key={schedule} type="button"
+                        aria-pressed={routineSchedule === schedule}
+                        className={routineSchedule === schedule ? "chip active" : "chip"}
+                        onClick={() => setRoutineSchedule(schedule)}>
+                        {schedule === "daily" ? "Every day" : "Weekly"}
+                      </button>
+                    ))}
+                    <label className="routine-reminder-toggle">
+                      <input type="checkbox" checked={routineReminder}
+                        onChange={e => setRoutineReminder(e.target.checked)} />
+                      🔔 Remind me
+                    </label>
+                  </div>
+                  {routineSchedule === "weekly" && (
+                    <div className="check-days" aria-label="Days of the week">
+                      {DAY_LABELS.map((label, i) => {
+                        const day = i + 1;
+                        const active = routineDays.includes(day);
+                        return (
+                          <button key={label} type="button" aria-pressed={active}
+                            className={active ? "chip active" : "chip"}
+                            onClick={() => setRoutineDays(prev => active
+                              ? prev.filter(d => d !== day) : [...prev, day])}>
+                            {label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                  <button className="primary wide" disabled={routineBusy || !routineTitle.trim()}
+                    onClick={() => void handleAddRoutine()}>
+                    {routineBusy ? "Adding…" : "Add routine"}
+                  </button>
+                  <p className="note routine-note">
+                    Reminder pops up on phones with notifications on,
+                    around the time you set, until ticked for the day.
+                  </p>
+                </div>
+              </>
+            )}
+          </section>
 
           {(["Today", "This week", "Later"] as const).map(section => {
             const inSection = visible.filter(i => sectionFor(i.date) === section);
