@@ -71,7 +71,7 @@ Save Changes — Render redeploys automatically.
    family code → **☰ Menu → Connect Gmail/Calendar** (or Connect on
    the board).
 2. Tap **Connect Gmail & Calendar** → approve the read-only consent as a
-   test user. You return to the app with "Google connected ✓".
+   test user. You return to your board home with "Google connected ✓" (the callback carries `familyId`, so this works even if you started on the old family-deadline-board domain and land on snapnudge.vercel.app).
 3. Tap **Sync now**. Items come from the last 30 days of
    date-and-reminder Gmail (school/ParentSquare/deadline/due/appointment/
    coupon/bill/RSVP/payment/expires/sale/% off/order/delivery, max 50;
