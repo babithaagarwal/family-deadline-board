@@ -486,6 +486,22 @@ function priceCheckLinks(title: string): { label: string; href: string }[] {
 
 interface SyncAddedItem { item: BoardItem; source: GoogleSource; }
 
+// Last sync outcome per source, shown in Settings so "connected but
+// nothing appeared" is answerable at a glance. Persisted per board.
+interface SyncSourceResult { added: number; skipped: number; found?: number; }
+interface LastSyncResult {
+  at: string; // ISO timestamp
+  gmail?: SyncSourceResult;
+  calendar?: SyncSourceResult;
+}
+function loadLastSync(familyId: string): LastSyncResult | null {
+  if (!familyId) return null;
+  try {
+    const raw = localStorage.getItem(`snapnudge-last-sync:${familyId}`);
+    return raw ? JSON.parse(raw) as LastSyncResult : null;
+  } catch { return null; }
+}
+
 interface Draft {
   title: string; person: Person; category: Category; date: string; time: string;
   location: string; amount: string; actionNeeded: string; assignedTo: Person | "";
@@ -733,6 +749,8 @@ export default function App() {
   const [googleSyncing, setGoogleSyncing] = useState(false);
   const [googleSyncError, setGoogleSyncError] = useState("");
   const [googleSyncedOnce, setGoogleSyncedOnce] = useState(false);
+  const [lastSync, setLastSync] = useState<LastSyncResult | null>(
+    () => loadLastSync(localStorage.getItem(FAMILY_ID_KEY) ?? ""));
   const [googleDisconnectBusy, setGoogleDisconnectBusy] = useState(false);
   const googleSyncInFlight = useRef(false);
   // Family id auto-sync already tried for this app open (once per open;
@@ -875,7 +893,7 @@ export default function App() {
     } catch { /* cache is best-effort */ }
     setInviteCode(code); setFamilyName(name); setOnline(null); setItems([]);
     setMembers(familyMembers); setFilter("All");
-    setGoogleConnected(false); setProposals([]); setSyncAdded([]);
+    setGoogleConnected(false); setProposals([]); setSyncAdded([]); setLastSync(null);
     setMemberPhotos({});
     setFamilyId(id); replaceScreen("board");
   }
@@ -1138,7 +1156,7 @@ export default function App() {
     localStorage.removeItem(FAMILY_NAME_KEY);
     setFamilyId(""); setInviteCode(""); setFamilyName("");
     setItems([]); setMemberPhotos({}); setMembers([]); setFilter("All"); setOnline(null);
-    setGoogleConnected(false); setProposals([]); setSyncAdded([]);
+    setGoogleConnected(false); setProposals([]); setSyncAdded([]); setLastSync(null);
     replaceScreen("board");
   }
   useEffect(() => {
@@ -1351,7 +1369,8 @@ export default function App() {
     googleSyncInFlight.current = true;
     setGoogleSyncing(true); if (!auto) setGoogleSyncError("");
     try {
-      const found = await syncGoogle(familyId, [...PEOPLE], googleSources);
+      const { proposals: found, counts } =
+        await syncGoogle(familyId, [...PEOPLE], googleSources);
       // Dedupe against the board as the server has it, not just this
       // phone's possibly-stale copy; fall back to local items if the
       // list call fails.
@@ -1396,6 +1415,22 @@ export default function App() {
         setOnline(true);
       }
       if (addFailed) setOnline(false);
+      // Record the outcome for Settings (auto syncs too): per source,
+      // added vs skipped. Skipped = everything read that did not land
+      // on the board (old dates, duplicates, needs-a-check, failures).
+      const result: LastSyncResult = { at: new Date().toISOString() };
+      for (const source of googleSources) {
+        const addedHere = added.filter(a => a.source === source).length;
+        const foundHere = counts[source]?.found;
+        const skippedHere = foundHere !== undefined
+          ? Math.max(0, foundHere - addedHere)
+          : found.filter(p => p.source === source).length - addedHere;
+        result[source] = { added: addedHere, skipped: skippedHere, found: foundHere };
+      }
+      setLastSync(result);
+      try {
+        localStorage.setItem(`snapnudge-last-sync:${familyId}`, JSON.stringify(result));
+      } catch { /* storage full/blocked: Settings just won't persist it */ }
       if (!auto) {
         setSyncAdded(added);
         setSyncSkippedDuplicates(skipped);
@@ -1443,7 +1478,8 @@ export default function App() {
       await disconnectGoogle(familyId);
       setGoogleConnected(false);
       setProposals([]); setSyncAdded([]); setSyncSkippedDuplicates(0);
-      setGoogleSyncedOnce(false); setGoogleSyncError("");
+      setGoogleSyncedOnce(false); setGoogleSyncError(""); setLastSync(null);
+      localStorage.removeItem(`snapnudge-last-sync:${familyId}`);
       localStorage.removeItem(`snapnudge-google-autosync:${familyId}`);
       autoSyncAttemptedFor.current = "";
       setToast("Google disconnected ✓");
@@ -2342,7 +2378,7 @@ export default function App() {
               </div>
             </article>
           ))}
-          <p className="note">Privacy: read-only access, only for what you tick ({syncGmail ? "gmail.readonly" : ""}{syncGmail && syncCalendar ? " + " : ""}{syncCalendar ? "calendar.readonly" : ""}{googleSources.length === 0 ? "nothing ticked yet" : ""}). {syncGmail ? "We read the last 30 days of school, bill, and reminder mail " : ""}{syncGmail && syncCalendar ? "and " : ""}{syncCalendar ? "all upcoming events in the next year " : ""}only to find dates and reminders. Confident items (title + date) auto-save to the board with Undo and duplicates are skipped; mail/events themselves are not stored. To add a source later, tick it and reconnect.</p>
+          <p className="note">Privacy: read-only access, only for what you tick ({syncGmail ? "gmail.readonly" : ""}{syncGmail && syncCalendar ? " + " : ""}{syncCalendar ? "calendar.readonly" : ""}{googleSources.length === 0 ? "nothing ticked yet" : ""}). {syncGmail ? "We read the last 30 days of school, bill, coupon, order, and reminder mail " : ""}{syncGmail && syncCalendar ? "and " : ""}{syncCalendar ? "all upcoming events in the next year " : ""}only to find dates and reminders. Confident items (title + date) auto-save to the board with Undo and duplicates are skipped; mail/events themselves are not stored. To add a source later, tick it and reconnect.</p>
           <details><summary>How it works</summary>
 <p>Tick Gmail, Calendar, or both and connect once with Google. After that, opening the app auto-syncs silently (at most once every 30 minutes) and only tells you when something new was added. Sync now above is just for checking right away. Items with a title and date auto-save (duplicates skipped); anything missing a title or date waits for Add or Dismiss. To stop, disconnect in Settings.</p>
           </details>
@@ -2488,6 +2524,15 @@ export default function App() {
             <p className="note">{googleConnected
               ? "✓ Google is connected (read-only) and auto-syncs when you open the app. If you tick a new source, reconnect once to allow it."
               : "Google is not connected yet. Connect once and it auto-syncs when you open the app."}</p>
+            {lastSync && (
+              <p className="note" role="status">
+                Last sync {new Date(lastSync.at).toLocaleString([], {
+                  month: "short", day: "numeric", hour: "numeric", minute: "2-digit",
+                })}:
+                {lastSync.gmail && <> ✉️ Gmail {lastSync.gmail.added} added, {lastSync.gmail.skipped} skipped{lastSync.gmail.found !== undefined ? ` (of ${lastSync.gmail.found} read)` : ""}.</>}
+                {lastSync.calendar && <> 📅 Calendar {lastSync.calendar.added} added, {lastSync.calendar.skipped} skipped{lastSync.calendar.found !== undefined ? ` (of ${lastSync.calendar.found} read)` : ""}.</>}
+              </p>
+            )}
             {googleConnected ? (
               <>
                 <button className="wide" disabled={googleSyncing || googleSources.length === 0}
