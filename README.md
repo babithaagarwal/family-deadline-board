@@ -154,7 +154,7 @@ The frontend talks to the live API by default; override with
 | POST | `/api/extract/photo` | AI extraction draft from photo/screenshot (Gemini) |
 | POST | `/api/extract/text` | AI extraction draft from pasted text (Gemini) |
 | GET | `/api/google/connect?familyId=&sources=gmail,calendar` | Start Google OAuth (only the listed sources, read-only) |
-| GET | `/api/google/callback` | OAuth callback; stores refresh token + granted sources server-side |
+| GET | `/api/google/callback` | OAuth callback; stores refresh token + granted sources server-side, redirects to `/?google=connected&familyId=…` so the app lands back on that board even across the old/new domains |
 | POST | `/api/families/{familyId}/google/sync` | Dates and reminders from selected sources (`{sources:[...]}`, default granted; frontend auto-saves title+date items, deduped, with Undo) |
 | POST | `/api/families/{familyId}/google/disconnect` | Disconnect Google: revoke + clear stored refresh token and granted sources |
 | GET | `/api/push/public-key` | VAPID public key for PushManager.subscribe (auto-generated + persisted in DB when env unset) |
