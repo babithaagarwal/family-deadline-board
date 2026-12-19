@@ -94,31 +94,55 @@ public class ReminderService {
     List<BoardItem> past = new ArrayList<>(items.findBySourceInAndDateBefore(
         List.of("gmail", "calendar"), LocalDate.now(zone)));
     // Sale/deal/newsletter clutter goes regardless of date (today's
-    // H&M/SHEIN/DICK'S sales included): synced items, plus legacy
-    // pre-source items with sale wording. Real coupons (expiry
-    // wording) and manual bills/appointments/school stay.
+    // H&M/SHEIN/DICK'S sales included), as do job alerts/opportunities,
+    // build/deployment/GitHub/Render mail, and trade confirmations:
+    // synced items, plus legacy pre-source items with clutter wording.
+    // Real coupons (expiry wording, or dollar-value cash/rewards like
+    // Kohl's Cash), real applied-job interviews/action-required with
+    // company + date, and manual bills/appointments/school stay.
     List<BoardItem> candidates = new ArrayList<>(
         items.findBySourceIn(List.of("gmail", "calendar")));
     candidates.addAll(items.findAll());
     for (BoardItem item : candidates) {
       if (past.contains(item)) continue;
-      String all = ((item.title == null ? "" : item.title) + " "
+      String original = (item.title == null ? "" : item.title) + " "
           + (item.actionNeeded == null ? "" : item.actionNeeded) + " "
-          + (item.sourceText == null ? "" : item.sourceText)).toLowerCase();
+          + (item.sourceText == null ? "" : item.sourceText) + " "
+          + (item.location == null ? "" : item.location) + " "
+          + (item.amount == null ? "" : item.amount);
+      String all = original.toLowerCase();
       boolean synced = item.source != null;
       boolean saleClutter = all.matches(".*(\\bsale\\b|\\bdeals?\\b|sweaters?"
           + "|newsletter|morning edition|daily edition|happy holidays"
-          + "|holiday note|build failed|bus departure|free shipping"
+          + "|holiday note|bus departure|free shipping"
           + "|shop now|shop the|check deals|review offer).*");
+      boolean mailClutter = all.matches(".*(build (failed|failure|error)"
+          + "|deployment|github notification|github\\.com|render\\.com"
+          + "|vercel|pull request|trade confirmations?"
+          + "|brokerage statement|order (executed|filled)"
+          + "|job alerts?|job opportunit|job listings?|jobs for you"
+          + "|recommended jobs|new jobs|roles closing|developer roles"
+          + "|closing fast|hiring now|open roles|career opportunit"
+          + "|jobs matching|job recommendations?).*");
+      boolean jobClutter = all.matches(
+          ".*(\\bjobs?\\b|interview|recruiter|\\bhiring\\b).*")
+          && !(realJobAction(all, original) && item.date != null);
+      boolean realCoupon = "coupon".equals(item.category)
+          && (all.matches(".*(expir|valid (until|through|thru)|use by|redeem by).*")
+              || all.matches(".*(\\$\\s*\\d.*\\b(cash|rewards?|credit)\\b"
+                  + "|\\b(cash|rewards?|credit)\\b.*\\$\\s*\\d).*"));
       boolean fakeCoupon = "coupon".equals(item.category) && synced
-          && !all.matches(".*(expir|valid (until|through|thru)|use by|redeem by).*");
+          && !realCoupon;
       boolean pastLegacy = item.date != null
           && item.date.isBefore(LocalDate.now(zone))
           && ("coupon".equals(item.category) || saleClutter);
       boolean legacyCategory = List.of("coupon", "event", "other")
           .contains(item.category == null ? "" : item.category);
-      if ((saleClutter && (synced || legacyCategory)) || fakeCoupon
-          || pastLegacy) past.add(item);
+      boolean clutterCategory = legacyCategory
+          || "signup".equals(item.category);
+      if (((saleClutter && !realCoupon) && (synced || legacyCategory))
+          || ((mailClutter || jobClutter) && (synced || clutterCategory))
+          || fakeCoupon || pastLegacy) past.add(item);
     }
     if (familyId != null) past.removeIf(i -> !familyId.equals(i.familyId));
     if (!past.isEmpty()) {
@@ -126,6 +150,33 @@ public class ReminderService {
       log.info("Auto-deleted {} past Google-synced item(s)", past.size());
     }
     return past.size();
+  }
+
+  // Same rule as GoogleSyncController: interview scheduled/invited,
+  // phone screen, assessment due, or application action-required,
+  // plus a named company ("Interview with Acme", "Acme interview").
+  private static boolean realJobAction(String all, String original) {
+    boolean action = all.matches(".*(interview (scheduled|invitation|invite|with"
+        + "|confirmed)|invitation to interview|schedule (your|an) interview"
+        + "|phone screen|onsite interview|assessment (due|invitation)"
+        + "|complete (your|the) (application|assessment|questionnaire)"
+        + "|application[^.]*action required"
+        + "|action required[^.]*application).*");
+    if (!action) return false;
+    java.util.regex.Matcher m = java.util.regex.Pattern.compile(
+        "\\b(?:with|at|from|for)\\s+([A-Z][A-Za-z0-9&.-]+)"
+        + "|\\b([A-Z][A-Za-z0-9&.-]+)\\s+(?:interview|assessment|application)\\b")
+        .matcher(original);
+    java.util.Set<String> generic = java.util.Set.of("Interview", "Application",
+        "Action", "Required", "Schedule", "Your", "The", "Remote", "Developer",
+        "Software", "Job", "Opportunity", "Roles", "Closing", "Fast", "Team",
+        "Hiring", "Careers", "Indeed", "LinkedIn", "Phone", "Screen",
+        "Assessment", "Complete", "Invitation");
+    while (m.find()) {
+      String company = m.group(1) != null ? m.group(1) : m.group(2);
+      if (company != null && !generic.contains(company)) return true;
+    }
+    return false;
   }
 
   private boolean send(BoardItem item, Map<UUID, Optional<Family>> cache, String when) {
