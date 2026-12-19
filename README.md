@@ -69,7 +69,10 @@ whole family by default, school-first, and simple enough to open for
   creates one "Check what's finished at home" item per selected day
   (no duplicates) so the existing
   day-before + morning-of email/push reminders nudge the household.
-  Rows are simple (checkbox, name/qty, buyer small); bought items stay
+  Rows are simple (left checkbox only selects, ✓ tick beside 🗑 marks
+  bought; name/qty, buyer small); the board home shows a compact
+  "To buy" preview (top 3 + count, tap opens Shopping) and always
+  shows the Later section for events after this week; bought items stay
   collapsed under "Bought (n)" with a Clear bought button, and bought
   items auto-delete a day after being checked off; tapping a row
   expands buyer chips + "🔎" best-price search links
