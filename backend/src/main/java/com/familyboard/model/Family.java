@@ -36,6 +36,14 @@ public class Family {
   // "gmail", "calendar", or "gmail,calendar". Server-side only.
   @JsonIgnore
   public String googleSources;
+  // Last completed Google sync (hourly server job or a phone's Sync
+  // now / on-open auto-sync, whichever ran latest) and how many new
+  // items it added per source. Null added = that source was not part
+  // of the sync. Shown in Settings; server-stored so every phone —
+  // and the hourly job's additions — tell the same story.
+  public Long googleLastSyncAtMillis;
+  public Integer googleLastGmailAdded;
+  public Integer googleLastCalendarAdded;
 
   // Connection state for the UI (token itself stays @JsonIgnore above):
   // the board home hides the Connect button once this is true, and
