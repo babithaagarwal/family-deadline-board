@@ -26,5 +26,8 @@ public class BoardItem {
   @Column(columnDefinition = "boolean default false")
   public Boolean reminderMorningSent = Boolean.FALSE;
   public String sourceText;
+  // Where it came from: gmail|calendar for Google-synced items, else null.
+  // Past synced items auto-delete daily; manual items never do.
+  public String source;
   public Double confidence;
 }

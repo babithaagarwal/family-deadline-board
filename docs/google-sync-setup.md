@@ -73,9 +73,11 @@ Save Changes — Render redeploys automatically.
 2. Tap **Connect Gmail & Calendar** → approve the read-only consent as a
    test user. You return to your board home with "Google connected ✓" (the callback carries `familyId`, so this works even if you started on the old family-deadline-board domain and land on snapnudge.vercel.app).
 3. Tap **Sync now**. Items come from the last 30 days of
-   date-and-reminder Gmail (school/ParentSquare/deadline/due/appointment/
-   coupon/bill/RSVP/payment/expires/sale/% off/order/delivery, max 50;
-   only near/future-dated extractions are kept) and all upcoming
+   meaningful Gmail only (bills/payment due, school deadlines/forms,
+   appointments, RSVP/sign-ups, deliveries needing action, coupons
+   40%+ only, max 50; sales/promos/newsletters/holiday notes/build
+   alerts skipped, strictly today/future dates, past synced items
+   auto-delete daily) and all upcoming
    Calendar events in the next 365 days (paginated, safety cap 1000).
    Settings shows the last sync result (Gmail/Calendar added/skipped).
 4. Items with a title + date auto-save with Undo (duplicates already on

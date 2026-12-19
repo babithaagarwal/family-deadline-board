@@ -34,6 +34,7 @@ export interface ApiBoardItem {
   assignedTo?: string | null;
   done?: boolean;
   sourceText?: string | null;
+  source?: string | null; // gmail|calendar for synced items
   confidence?: number | null;
 }
 
@@ -49,6 +50,7 @@ export interface NewBoardItem {
   assignedTo?: string;
   done: boolean;
   sourceText?: string;
+  source?: string; // gmail|calendar for synced items
 }
 
 const TIMEOUT_MS = 90_000; // covers Render free-tier cold start
