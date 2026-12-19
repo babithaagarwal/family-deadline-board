@@ -82,6 +82,31 @@ public class ReminderService {
     }
   }
 
+  // Daily cleanup (checked hourly): Google-synced items whose date has
+  // passed delete themselves, so yesterday's sales/notices never pile
+  // up under Today. Manual/photo/voice items (source null) are kept.
+  @Scheduled(fixedRate = 3_600_000, initialDelay = 180_000)
+  public void deletePastSyncedItems() {
+    List<BoardItem> past = new ArrayList<>(items.findBySourceInAndDateBefore(
+        List.of("gmail", "calendar"), LocalDate.now(zone)));
+    // Legacy clutter synced before the source column existed: past
+    // coupons/sales/newsletters/greetings/build alerts go too. Past
+    // manual bills/appointments/school items are never touched.
+    for (BoardItem item : items.findByDateBefore(LocalDate.now(zone))) {
+      if (past.contains(item)) continue;
+      String title = item.title == null ? "" : item.title.toLowerCase();
+      if ("coupon".equals(item.category)
+          || title.matches(".*(sale|% off|newsletter|happy holidays"
+              + "|holiday note|build failed|bus departure).*")) {
+        past.add(item);
+      }
+    }
+    if (!past.isEmpty()) {
+      items.deleteAll(past);
+      log.info("Auto-deleted {} past Google-synced item(s)", past.size());
+    }
+  }
+
   private boolean send(BoardItem item, Map<UUID, Optional<Family>> cache, String when) {
     Optional<Family> fam = cache.computeIfAbsent(item.familyId, families::findById);
     if (fam.isEmpty()) {
