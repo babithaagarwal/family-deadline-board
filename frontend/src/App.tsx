@@ -1591,11 +1591,13 @@ export default function App() {
     catch { setOnline(false); }
   }
 
-  // Confident AI reads (invites especially) save straight to the board
-  // with an Undo toast; anything shaky still goes to confirm first.
+  // Photo reads with a title + date auto-save straight to the board
+  // (Undo toast) even at moderate confidence — uploading a photo
+  // should just add the event; only missing title/date or a very
+  // unsure read (<0.5) goes to confirm first.
   async function handleExtraction(result: ExtractionDraft, imageUrl?: string) {
     const extracted = draftFromExtraction(result, PEOPLE, imageUrl);
-    const confident = (result.confidence ?? 0) >= 0.85
+    const confident = (result.confidence ?? 0) >= 0.5
       && extracted.title.trim() !== ""
       && (extracted.category === "shopping"
         || /^\d{4}-\d{2}-\d{2}$/.test(result.date));
@@ -1641,7 +1643,7 @@ export default function App() {
   }
 
   // Multiple photos at once: read each one in turn (sequential, so
-  // the AI service isn't hammered), auto-save the confident reads,
+  // the AI service isn't hammered), auto-save the title+date reads,
   // and queue the unsure ones to confirm one by one.
   async function onPhotos(files: FileList | null, mode?: "shopping") {
     const list = files ? Array.from(files) : [];
@@ -1660,7 +1662,7 @@ export default function App() {
           imageUrl = photo.imageUrl;
           const result = await extractPhoto(photo.base64, photo.mimeType, iso(0), [...PEOPLE], mode);
           const extracted = draftFromExtraction(result, PEOPLE, imageUrl);
-          const confident = (result.confidence ?? 0) >= 0.85
+          const confident = (result.confidence ?? 0) >= 0.5
             && extracted.title.trim() !== ""
             && (extracted.category === "shopping"
               || /^\d{4}-\d{2}-\d{2}$/.test(result.date));
