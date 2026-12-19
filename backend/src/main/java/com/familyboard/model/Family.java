@@ -37,6 +37,24 @@ public class Family {
   @JsonIgnore
   public String googleSources;
 
+  // Connection state for the UI (token itself stays @JsonIgnore above):
+  // the board home hides the Connect button once this is true, and
+  // auto-sync runs on app open. Granted sources let every phone show
+  // the same Gmail/Calendar ticks.
+  public boolean isGoogleConnected() {
+    return googleRefreshToken != null && !googleRefreshToken.isBlank();
+  }
+  public List<String> getGoogleConnectedSources() {
+    if (!isGoogleConnected() || googleSources == null) return List.of();
+    List<String> out = new ArrayList<>();
+    for (String part : googleSources.split(",")) {
+      String source = part.trim().toLowerCase();
+      if ((source.equals("gmail") || source.equals("calendar"))
+          && !out.contains(source)) out.add(source);
+    }
+    return out;
+  }
+
   private static final ObjectMapper MAPPER = new ObjectMapper();
 
   // Members stored in membersJson; empty when unset/unparseable.
