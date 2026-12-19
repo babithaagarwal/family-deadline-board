@@ -35,7 +35,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
-// Live Gmail and/or Google Calendar sync (read-only, proposals only).
+// Live Gmail and/or Google Calendar sync (read-only). Connect once;
+// the frontend auto-syncs silently on app open (throttled) and
+// auto-saves title+date items with duplicate skipping.
 // The family picks Gmail only, Calendar only, or both; connect requests
 // only the chosen scopes and sync only fetches the chosen sources.
 //
@@ -219,6 +221,32 @@ public class GoogleSyncController {
     }
   }
 
+  // Disconnect (Settings): revoke at Google best-effort, then clear the
+  // stored refresh token + granted sources either way, so auto-sync
+  // stops and the Connect button comes back. Works even if the OAuth
+  // env vars were removed after connecting.
+  @PostMapping("/families/{familyId}/google/disconnect")
+  public ResponseEntity<?> disconnect(@PathVariable UUID familyId) {
+    Family family = families.findById(familyId).orElse(null);
+    if (family == null) return error(HttpStatus.NOT_FOUND, "Unknown family");
+    String refreshToken = family.googleRefreshToken;
+    family.googleRefreshToken = null;
+    family.googleSources = null;
+    families.save(family);
+    if (refreshToken != null && !refreshToken.isBlank()) {
+      try {
+        postForm("https://oauth2.googleapis.com/revoke",
+            Map.of("token", refreshToken));
+      } catch (Exception e) {
+        // Already cleared locally; Google-side access can also be
+        // removed at myaccount.google.com/permissions.
+        log.warn("Google token revoke failed (cleared locally): {}",
+            e.getMessage());
+      }
+    }
+    return ResponseEntity.ok(Map.of("connected", false));
+  }
+
   private void addProposal(List<Map<String, Object>> proposals, String text,
                            String source, String today, List<String> people) {
     if (text == null || text.isBlank()) return;
@@ -356,7 +384,9 @@ public class GoogleSyncController {
     if (res.statusCode() != 200) {
       throw new IllegalStateException("Google token status " + res.statusCode());
     }
-    return mapper.readTree(res.body());
+    // Token revoke answers 200 with an empty body.
+    return res.body() == null || res.body().isBlank()
+        ? mapper.createObjectNode() : mapper.readTree(res.body());
   }
 
   private ResponseEntity<?> redirectFrontend(String status) {
