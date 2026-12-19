@@ -332,8 +332,8 @@ function HelpSuggestionsCard({ onSent }: { onSent: (msg: string) => void }) {
     }
   };
   return (
-    <section className="settings-card">
-      <h3>Comments or suggestions</h3>
+    <details className="collapse-card">
+      <summary>💬 Comments or suggestions</summary>
       <p className="note">Need help or have an idea? Write it here and tap Send.</p>
       <div className="form feedback-form">
         <label>Your message
@@ -355,7 +355,37 @@ function HelpSuggestionsCard({ onSent }: { onSent: (msg: string) => void }) {
           {sending ? "Sending…" : "Send"}
         </button>
       </div>
-    </section>
+    </details>
+  );
+}
+
+function PrivacyTermsCard({ id }: { id?: string }) {
+  return (
+    <details className="collapse-card privacy-card" id={id}>
+      <summary>🔒 Privacy &amp; Terms</summary>
+      <p className="note">Plain language, updated Dec 19, 2026.</p>
+
+      <h3>What SnapNudge stores</h3>
+      <p className="note">Your board items, member names and photos, recovery email if you add one, notification subscription if you enable it, and your Google connection if you connect one. Anyone with your family code can see and change the board, so share the code only with your family.</p>
+
+      <h3>Gmail and Calendar</h3>
+      <p className="note">Connecting is optional and <strong>read-only</strong>. Google asks only for Gmail, Calendar, or both — whichever you tick. SnapNudge reads recent mail and upcoming calendar events to find dates and reminders, then saves the extracted item to your board. It does not store your mail or calendar events, and it cannot send, edit, or delete them. Disconnect anytime in Settings; you can also remove access in your Google Account.</p>
+
+      <h3>AI reading</h3>
+      <p className="note">When you snap a notice, type text, or use voice, that photo or text is sent to Google Gemini to extract the title, date, and details. SnapNudge does not store the source photo. Voice recognition happens in your browser, and only the transcript is sent for extraction. AI can make mistakes, so check important dates.</p>
+
+      <h3>No ads, no selling data</h3>
+      <p className="note">SnapNudge does not sell your data and does not show ads. Data is used only to run your board, sync what you connected, and send reminders you asked for.</p>
+
+      <h3>Deleting your data</h3>
+      <p className="note">You can delete board items and member or family photos in the app, turn off notifications, and disconnect Google in Settings. Logging out removes the board from that phone but does not delete the family board. To delete the whole board and its data, use <strong>Settings → Comments or suggestions</strong> and tell us the family board name; do not put your family code in the message.</p>
+
+      <h3>Terms</h3>
+      <p className="note">SnapNudge is provided free, as-is, while it is being tested. Reminders are best-effort and may be delayed or missed, so do not rely on SnapNudge for emergencies or critical deadlines. You are responsible for what you add and for having permission to share other people’s information. Please do not misuse the service or try to access another family’s board.</p>
+
+      <h3>Contact</h3>
+      <p className="note">Questions, help, or a deletion request: after logging in, use <strong>Settings → Comments or suggestions</strong>.</p>
+    </details>
   );
 }
 
@@ -2011,6 +2041,10 @@ export default function App() {
           </button>
           {recoverMessage && <p className="note" role="status">{recoverMessage}</p>}
         </section>
+        <p className="note privacy-start-link">
+          <a href="#privacy-terms">Privacy &amp; Terms</a>
+        </p>
+        <PrivacyTermsCard id="privacy-terms" />
         {startBusy && <p className="note">First connection can take up to a minute while the board wakes up.</p>}
         {startError && <p className="error" role="alert">{startError}</p>}
         {toast && (
@@ -2033,16 +2067,6 @@ export default function App() {
             {online === null || syncing ? "Syncing…" : online ? `Synced${familyName ? ` · ${familyName}` : ""}` : "Reconnecting…"}
             {needsOwner > 0 ? ` · ${needsOwner} need${needsOwner === 1 ? "s" : ""} an owner` : ""}
           </p>
-        </div>
-        <div className="header-avatars">
-          <button type="button" className="family-photo-btn"
-            aria-label={memberPhotos[FAMILY_PHOTO_KEY] ? "Change family board photo" : "Add family board photo"}
-            onClick={() => { photoTargetRef.current = FAMILY_PHOTO_KEY; photoFileRef.current?.click(); }}>
-            {memberPhotos[FAMILY_PHOTO_KEY]
-              ? <img className="avatar family-photo" src={memberPhotos[FAMILY_PHOTO_KEY]} alt="" aria-hidden="true" />
-              : <span className="avatar family-photo-placeholder" aria-hidden="true">🏠</span>}
-          </button>
-          {orderedMembers.slice(0, 4).map(p => <PersonAvatar key={p} name={p} small photo={memberPhotos[p]} />)}
         </div>
         <input ref={photoFileRef} type="file" accept="image/*" hidden
           onChange={e => {
@@ -2080,10 +2104,12 @@ export default function App() {
               </button>
               {voiceButton}
             </div>
-            <p className="note example-line">Try: "Dentist tomorrow 3pm" · "Add milk"</p>
+            <details className="add-more">
+              <summary>More ways to add</summary>
+              <p className="note example-line">Try: "Dentist tomorrow 3pm" · "Add milk"</p>
+              <button className="add-pill wide" onClick={() => setScreen("add")}>✏️ Type it</button>
+            </details>
             <div className="add-pills">
-              <button className="add-pill" onClick={() => setScreen("add")}>✏️ Type it</button>
-              <button className="add-pill" onClick={() => setScreen("shopping")}>🛒 Shopping{shoppingOpen > 0 ? ` (${shoppingOpen})` : ""}</button>
               {!googleConnected && (
                 <button className="add-pill wide" onClick={() => setScreen("automatic")}>✉️ Sync Gmail/Calendar</button>
               )}
@@ -2520,24 +2546,14 @@ export default function App() {
         <section>
           <button className="link" onClick={goBoard}>← Board</button>
           <h2>Menu</h2>
-          <div className="menu-list">
-            <button className="menu-row" onClick={() => setScreen("shopping")}>
-              <span>🛒 Shopping</span>
-              <span className="menu-row-meta">{shoppingOpen > 0 ? `${shoppingOpen} to buy` : "List"} ›</span>
-            </button>
-            <button className="menu-row" onClick={() => setScreen("automatic")}>
-              <span>✉️ Sync Gmail/Calendar</span>
-              <span className="menu-row-meta">{googleConnected ? "Connected" : "Set up"} ›</span>
-            </button>
-          </div>
           <details className="how-details">
             <summary>How SnapNudge works</summary>
             <HowItWorks />
           </details>
-          <h3>Family board photo</h3>
+          <details className="collapse-card"><summary>🏠 Family board photo</summary>
           <article className="card static">
             <div className="card-main"><strong>{familyName || "Family board"}</strong>
-              <span className="meta">Tap the photo to add or change it — shows in the header for everyone.</span>
+              <span className="meta">Tap the photo to add or change it for everyone on this board.</span>
             </div>
             <span className="member-photo-actions">
               <button className="avatar-btn" disabled={photoBusy === FAMILY_PHOTO_KEY}
@@ -2554,7 +2570,8 @@ export default function App() {
               )}
             </span>
           </article>
-          <h3>Board members</h3>
+          </details>
+          <details className="collapse-card" open><summary>👨‍👩‍👧‍👦 Board members &amp; photos</summary>
           <p className="note">Add, rename or remove family members, then Save. Tap a photo or initial to add or change their photo.</p>
           {memberEdits.map((edit, i) => (
             <div className="row member-row" key={i}>
@@ -2608,12 +2625,13 @@ export default function App() {
               )}
             </article>
           ))}
-          <h3>Share this board</h3>
+          </details>
+          <details className="collapse-card"><summary>🔗 Share this board</summary>
           <p className="meta big">Family code</p>
           <div className="invite">{inviteCode || "—"}</div>
           <button className="wide" onClick={() => { void navigator.clipboard?.writeText(inviteCode); setToast("Family code copied"); }}>Copy family code</button>
           <p className="note">Share this code: family members open this app, tap "Log in with code", and see the same board — assignments sync across phones.</p>
-          <HelpSuggestionsCard onSent={setToast} />
+          </details>
         </section>
       )}
 
@@ -2622,8 +2640,8 @@ export default function App() {
           <button className="link" onClick={goBoard}>← Board</button>
           <h2>Settings</h2>
 
-          <section className="settings-card">
-            <h3>Phone notifications</h3>
+          <details className="collapse-card" open>
+            <summary>🔔 Phone notifications{pushEnabled ? " · On" : ""}</summary>
             <p className="note">Get a pop-up on this phone day before + morning of, for every item not done. On iPhone: tap Share → Add to Home Screen first, open the app from the home-screen icon, then enable here (Apple only allows notifications for home-screen apps). On Android, Chrome supports both voice commands and phone notifications — just enable here and allow when asked.</p>
             {pushEnabled ? (
               <button className="wide" disabled={pushBusy} onClick={() => void handleDisablePush()}>
@@ -2636,10 +2654,10 @@ export default function App() {
             )}
             {pushMessage && <p className="note" role="status">{pushMessage}</p>}
             <p className="note">Reminders: phone notification (if enabled above) + email to recovery address, day before + morning of, for every item not done.</p>
-          </section>
+          </details>
 
-          <section className="settings-card">
-            <h3>Recovery email</h3>
+          <details className="collapse-card">
+            <summary>✉️ Recovery email</summary>
             <p className="note">If you forget your family code, we'll email it here.</p>
             <label>Recovery email
               <input type="email" value={familyRecoveryEmail}
@@ -2651,10 +2669,10 @@ export default function App() {
               onClick={() => void handleSaveRecoveryEmail()}>
               {recoverySaveBusy ? "Saving…" : "Save recovery email"}
             </button>
-          </section>
+          </details>
 
-          <section className="settings-card">
-            <h3>Sync choices</h3>
+          <details className="collapse-card" open>
+            <summary>🔄 Gmail / Calendar sync{googleConnected ? " · Connected" : ""}</summary>
             <p className="note">Choose what SnapNudge may read. Google only asks for the sources you tick.</p>
             <label className="source-toggle">
               <input type="checkbox" checked={syncGmail} onChange={e => setSyncGmail(e.target.checked)} />
@@ -2705,15 +2723,16 @@ export default function App() {
                 </button>
               </>
             )}
-          </section>
+          </details>
 
-          <section className="settings-card">
-            <h3>Board</h3>
+          <details className="collapse-card">
+            <summary>🚪 Log out / switch board</summary>
             <p className="note">Leave this board on this phone and log in with a different family code. Nothing is deleted.</p>
             <button className="wide" onClick={switchFamily}>Log out / switch board</button>
-          </section>
+          </details>
 
           <HelpSuggestionsCard onSent={setToast} />
+          <PrivacyTermsCard />
         </section>
       )}
       {photoCrop && (

@@ -157,9 +157,6 @@ button.menu-row { display: flex; justify-content: space-between; align-items: ce
 .app { padding-bottom: 104px; }
 .topbar { align-items: center; padding: 8px 2px 4px; margin-bottom: 8px; }
 .topbar h1 { font-size: 26px; letter-spacing: -.01em; }
-.header-avatars { display: flex; flex: none; }
-.header-avatars .avatar { margin-left: -6px; border: 2px solid #f7f8f9; }
-.header-avatars .avatar:first-child { margin-left: 0; }
 .avatar.small { width: 22px; height: 22px; font-size: 11px; flex: none; }
 .card, .connect-card, .settings-card, .start-card, .how-details, .form-details,
 .upload-card { border-radius: 14px; box-shadow: none; }
@@ -208,11 +205,12 @@ button.link { min-height: 38px; padding: 6px 0; }
 button.add-pill { min-height: 40px; padding: 7px 6px; font-size: 14px; }
 .mic-icon { width: 27px; height: 27px; }
 .row { gap: 8px; }
-.chips.person-row { flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden;
-  -webkit-overflow-scrolling: touch; scrollbar-width: none;
-  margin: 8px -12px; padding: 2px 12px; }
-.chips.person-row::-webkit-scrollbar { display: none; }
-.chips.person-row .chip { flex: none; white-space: nowrap; }
+/* Person filter chips wrap to the next line (no sideways scroll),
+   so larger families stay fully visible. */
+.chips.person-row { flex-wrap: wrap; overflow: visible;
+  gap: 5px; margin: 6px 0; padding: 0; }
+.chips.person-row .chip { flex: 0 1 auto; white-space: nowrap;
+  min-height: 32px; padding: 4px 10px 4px 6px; font-size: 13px; }
 .chip { min-height: 38px; padding: 7px 12px; font-size: 14px; }
 .chip.person-chip { gap: 5px; padding: 6px 11px 6px 7px; }
 .avatar { width: 23px; height: 23px; font-size: 11px; }
@@ -395,8 +393,60 @@ button.shop-remind-toggle { width: 100%; min-height: 38px; padding: 7px 2px; bor
 .crop-zoom input { flex: 1; }
 .crop-card .row { width: 100%; }
 
-button.family-photo-btn { border: 0; background: transparent; padding: 0; min-height: 0;
-  border-radius: 50%; cursor: pointer; flex: none; }
-.header-avatars .avatar.family-photo, .header-avatars .avatar.family-photo-placeholder {
-  width: 30px; height: 30px; margin-left: 0; margin-right: 4px; }
 .avatar.family-photo-placeholder { display: grid; place-items: center; background: #e8f2f5; font-size: 15px; }
+
+/* ===== Compact Menu/Settings, collapsible sections ===== */
+.collapse-card { background:#fff; border:1px solid #e2e6ea; border-radius:12px;
+  padding:8px 11px; margin:8px 0; display:flex; flex-direction:column; gap:7px; }
+.collapse-card > summary { font-weight:700; font-size:14px; cursor:pointer;
+  padding:4px 0; list-style:none; display:flex; justify-content:space-between; align-items:center; }
+.collapse-card > summary::-webkit-details-marker { display:none; }
+.collapse-card > summary::after { content:"▸"; color:#5f6b76; font-size:13px; }
+.collapse-card[open] > summary::after { content:"▾"; }
+.collapse-card p { margin:0; }
+.collapse-card .card { margin-bottom:6px; }
+.add-more { margin-top:7px; }
+.add-more > summary { font-size:13px; font-weight:600; color:#14708c; cursor:pointer; padding:3px 0; }
+.add-more .add-pill { width:100%; margin-top:6px; }
+.how-details { padding:8px 11px; margin:8px 0; border-radius:12px; }
+.how-details summary { font-size:14px; }
+.how-steps { gap:6px; } .how-step { padding:7px 9px; border-radius:9px; }
+.how-step strong { font-size:13px; } .how-step span { font-size:12.5px; }
+
+/* Compact everywhere: smaller fonts/padding, inputs stay 16px (iOS zoom) */
+body { font-size:14px; line-height:1.38; }
+.app { padding:8px 10px calc(70px + env(safe-area-inset-bottom)); }
+.topbar h1, h1 { font-size:19px; }
+h2 { font-size:15px; margin:11px 0 6px; }
+h3 { font-size:14px; margin:10px 0 5px; }
+.subtitle,.meta,.note { font-size:12.5px; }
+.meta.big { font-size:14px; }
+button { min-height:38px; padding:7px 10px; font-size:14px; border-radius:9px; }
+button.big-btn { padding:9px 10px; font-size:14px; }
+button.link { min-height:34px; padding:4px 0; }
+button.wide { margin-top:7px; }
+.upload-card,.start-card,.settings-card,.connect-card { padding:10px; margin:8px 0; gap:6px; border-radius:12px; }
+.upload-title { font-size:14px; margin-bottom:6px; }
+.card { padding:9px 10px; margin-bottom:6px; border-radius:11px; }
+.chip { min-height:34px; padding:5px 10px; font-size:13px; }
+.chips { gap:6px; margin:8px 0; }
+input,select,textarea { min-height:38px; padding:7px 9px; }
+.form { gap:7px; margin:7px 0; }
+label { font-size:12.5px; }
+.install-banner { padding:9px 10px; margin:8px 0; border-radius:12px; }
+.install-banner-text strong { font-size:13px; } .install-banner-text span { font-size:12.5px; }
+button.install-banner-action { min-height:36px; padding:6px 13px; font-size:13px; }
+button.tobuy-preview { padding:8px 10px; margin:2px 0 8px; gap:2px; border-radius:11px; }
+.tobuy-head { font-size:14px; } .tobuy-line { font-size:13px; }
+.invite { font-size:19px; padding:10px; }
+button.avatar-btn .avatar { width:38px; height:38px; font-size:15px; }
+.member-row { margin:4px 0; }
+.feedback-form textarea { min-height:72px; }
+button.nav-btn { min-height:43px; font-size:11px; }
+button.nav-btn .nav-icon { font-size:16px; }
+.empty { padding:16px 0; }
+
+/* Privacy & Terms (Settings + start screen) */
+.privacy-card h3 { margin: 6px 0 0; font-size: 13px; }
+.privacy-start-link { text-align: center; margin: 10px 0 0; }
+.privacy-start-link a { color: #14708c; font-weight: 600; }
