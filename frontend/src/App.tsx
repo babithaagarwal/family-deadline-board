@@ -540,7 +540,18 @@ interface SyncAddedItem { item: BoardItem; source: GoogleSource; }
 
 // Last sync outcome per source, shown in Settings so "connected but
 // nothing appeared" is answerable at a glance. Persisted per board.
-interface SyncSourceResult { added: number; skipped: number; found?: number; }
+interface SyncSourceResult { added: number; skipped: number; found?: number; reasons?: Record<string, number>; }
+const SYNC_REASON_LABELS: Record<string, string> = {
+  duplicate: "already on board", pastDate: "past date", noDate: "no date",
+  notMeaningful: "not meaningful", filtered: "sale/promo filtered",
+  aiFailed: "couldn't read", empty: "empty",
+};
+function syncReasonsText(reasons?: Record<string, number>): string {
+  if (!reasons) return "";
+  const parts = Object.entries(reasons).filter(([, n]) => n > 0)
+    .map(([k, n]) => `${n} ${SYNC_REASON_LABELS[k] ?? k}`);
+  return parts.length ? ` (${parts.join(", ")})` : "";
+}
 interface LastSyncResult {
   at: string; // ISO timestamp
   gmail?: SyncSourceResult;
@@ -1634,7 +1645,7 @@ export default function App() {
         const skippedHere = foundHere !== undefined
           ? Math.max(0, foundHere - addedHere)
           : found.filter(p => p.source === source).length - addedHere;
-        result[source] = { added: addedHere, skipped: skippedHere, found: foundHere };
+        result[source] = { added: addedHere, skipped: skippedHere, found: foundHere, reasons: counts[source]?.reasons };
       }
       setLastSync(result);
       try {
@@ -2627,7 +2638,7 @@ export default function App() {
           <details className="collapse-card"><summary>🏠 Family board photo</summary>
           <article className="card static">
             <div className="card-main"><strong>{familyName || "Family board"}</strong>
-              <span className="meta">Tap the photo to add or change it for everyone on this board.</span>
+              <span className="meta">Tap the photo to add or change it — you can crop and zoom before saving.</span>
             </div>
             <span className="member-photo-actions">
               <button className="avatar-btn" disabled={photoBusy === FAMILY_PHOTO_KEY}
@@ -2637,6 +2648,10 @@ export default function App() {
                   ? <img className="avatar" src={memberPhotos[FAMILY_PHOTO_KEY]} alt="" aria-hidden="true" />
                   : <span className="avatar family-photo-placeholder" aria-hidden="true">🏠</span>}
                 <span className="avatar-edit" aria-hidden="true">📷</span>
+              </button>
+              <button className="link" disabled={photoBusy === FAMILY_PHOTO_KEY}
+                onClick={() => { photoTargetRef.current = FAMILY_PHOTO_KEY; photoFileRef.current?.click(); }}>
+                {memberPhotos[FAMILY_PHOTO_KEY] ? "Change / crop" : "Add / crop"}
               </button>
               {memberPhotos[FAMILY_PHOTO_KEY] && (
                 <button className="link avatar-remove" disabled={photoBusy === FAMILY_PHOTO_KEY}
@@ -2767,8 +2782,8 @@ export default function App() {
                 Last sync {new Date(lastSync.at).toLocaleString([], {
                   month: "short", day: "numeric", hour: "numeric", minute: "2-digit",
                 })}:
-                {lastSync.gmail && <> ✉️ Gmail {lastSync.gmail.added} added, {lastSync.gmail.skipped} skipped{lastSync.gmail.found !== undefined ? ` (of ${lastSync.gmail.found} read)` : ""}.</>}
-                {lastSync.calendar && <> 📅 Calendar {lastSync.calendar.added} added, {lastSync.calendar.skipped} skipped{lastSync.calendar.found !== undefined ? ` (of ${lastSync.calendar.found} read)` : ""}.</>}
+                {lastSync.gmail && <> ✉️ Gmail {lastSync.gmail.added} added, {lastSync.gmail.skipped} skipped{lastSync.gmail.found !== undefined ? ` (of ${lastSync.gmail.found} read)` : ""}{syncReasonsText(lastSync.gmail.reasons)}.</>}
+                {lastSync.calendar && <> 📅 Calendar {lastSync.calendar.added} added, {lastSync.calendar.skipped} skipped{lastSync.calendar.found !== undefined ? ` (of ${lastSync.calendar.found} read)` : ""}{syncReasonsText(lastSync.calendar.reasons)}.</>}
               </p>
             )}
             {googleConnected ? (
@@ -2812,7 +2827,7 @@ export default function App() {
       {photoCrop && (
         <div className="crop-overlay" role="dialog" aria-modal="true" aria-label={`Crop photo for ${photoLabel(photoCrop.person)}`}>
           <div className="crop-card">
-            <h3>Photo for {photoLabel(photoCrop.person)}</h3>
+            <h3>Crop photo for {photoLabel(photoCrop.person)}</h3>
             <p className="note">Drag the photo to position it, zoom to fit the circle.</p>
             <div className="crop-circle"
               onPointerDown={e => {
