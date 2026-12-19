@@ -318,7 +318,7 @@ button.shop-icon.tick-icon { color: #22a06b; font-size: 22px; font-weight: 800; 
 .shop-row.selected { border-color: #14708c; background: #f2f8fa; }
 
 /* Board home: compact To buy preview, tap opens Shopping */
-button.tobuy-preview { display: flex; flex-direction: column; align-items: stretch;
+section.tobuy-preview { display: flex; flex-direction: column; align-items: stretch;
   gap: 4px; width: 100%; text-align: left; background: #fff;
   border: 1px solid #e2e6ea; border-radius: 14px; padding: 10px 12px;
   margin: 4px 0 12px; }
@@ -436,7 +436,7 @@ label { font-size:12.5px; }
 .install-banner { padding:9px 10px; margin:8px 0; border-radius:12px; }
 .install-banner-text strong { font-size:13px; } .install-banner-text span { font-size:12.5px; }
 button.install-banner-action { min-height:36px; padding:6px 13px; font-size:13px; }
-button.tobuy-preview { padding:8px 10px; margin:2px 0 8px; gap:2px; border-radius:11px; }
+section.tobuy-preview { padding:8px 10px; margin:2px 0 8px; gap:2px; border-radius:11px; }
 .tobuy-head { font-size:14px; } .tobuy-line { font-size:13px; }
 .invite { font-size:19px; padding:10px; }
 button.avatar-btn .avatar { width:38px; height:38px; font-size:15px; }
@@ -450,3 +450,5 @@ button.nav-btn .nav-icon { font-size:16px; }
 .privacy-card h3 { margin: 6px 0 0; font-size: 13px; }
 .privacy-start-link { text-align: center; margin: 10px 0 0; }
 .privacy-start-link a { color: #14708c; font-weight: 600; }
+
+.tobuy-head-row{display:flex;justify-content:space-between;align-items:center;gap:8px}.tobuy-toggle{background:none;border:0;font-weight:700;font-size:14px;padding:2px 0;cursor:pointer;color:#1f2933}.tobuy-open{background:none;border:0;color:#14708c;font-weight:600;font-size:13px;cursor:pointer;padding:2px 0}

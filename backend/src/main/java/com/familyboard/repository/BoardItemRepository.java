@@ -9,5 +9,6 @@ public interface BoardItemRepository extends JpaRepository<BoardItem,UUID>{
   List<BoardItem> findByCategoryAndDoneTrueAndDoneAtBefore(String category, Instant before);
   List<BoardItem> findByCategoryAndDoneTrueAndDoneAtIsNull(String category);
   List<BoardItem> findBySourceInAndDateBefore(List<String> sources, LocalDate date);
+  List<BoardItem> findBySourceIn(List<String> sources);
   List<BoardItem> findByDateBefore(LocalDate date);
 }

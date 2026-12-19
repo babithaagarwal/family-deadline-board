@@ -778,6 +778,7 @@ export default function App() {
   const [startBusy, setStartBusy] = useState(false);
   const [startError, setStartError] = useState("");
   const [filter, setFilter] = useState<Person | "All">("All");
+  const [toBuyOpen, setToBuyOpen] = useState(true);
   const [selectedId, setSelectedId] = useState<string>("");
   const [draft, setDraft] = useState<Draft>(emptyDraft());
   const [extracting, setExtracting] = useState(false);
@@ -1375,9 +1376,11 @@ export default function App() {
     return () => clearTimeout(t);
   }, [toast, undoItemId]);
 
+  // Member filter shows only that member's items; Everyone items
+  // appear under All only, not under every member.
   const visible = useMemo(
     () => items.filter(i => i.category !== "shopping"
-      && (filter === "All" || i.person === filter || i.person === "Everyone" || isAssignedTo(i, filter)))
+      && (filter === "All" || i.person === filter || isAssignedTo(i, filter)))
                .sort((a, b) => (a.date + (a.time ?? "")).localeCompare(b.date + (b.time ?? ""))),
     [items, filter],
   );
@@ -2196,17 +2199,22 @@ export default function App() {
           </section>
 
           {toBuyPreview.length > 0 && (
-            <button className="tobuy-preview" onClick={() => setScreen("shopping")}
-              aria-label={`To buy, ${toBuyPreview.length} items. Open shopping list`}>
-              <span className="tobuy-head">🛒 To buy ({toBuyPreview.length}) <span aria-hidden="true">›</span></span>
-              {toBuyPreview.slice(0, 3).map(item => (
+            <section className="tobuy-preview">
+              <div className="tobuy-head-row">
+                <button className="tobuy-toggle" aria-expanded={toBuyOpen}
+                  onClick={() => setToBuyOpen(o => !o)}>
+                  🛒 To buy ({toBuyPreview.length}) <span aria-hidden="true">{toBuyOpen ? "▾" : "▸"}</span>
+                </button>
+                <button className="tobuy-open" onClick={() => setScreen("shopping")}>Shopping ›</button>
+              </div>
+              {toBuyOpen && toBuyPreview.slice(0, 3).map(item => (
                 <span key={item.id} className="tobuy-line">
                   <span className="tobuy-name">{item.title}</span>
                   <span className="tobuy-buyer">{assigneeLabel(item.assignedTo)}</span>
                 </span>
               ))}
-              {toBuyPreview.length > 3 && <span className="tobuy-more">+{toBuyPreview.length - 3} more</span>}
-            </button>
+              {toBuyOpen && toBuyPreview.length > 3 && <span className="tobuy-more">+{toBuyPreview.length - 3} more</span>}
+            </section>
           )}
 
           <nav className="chips person-row" aria-label="Filter by person">
