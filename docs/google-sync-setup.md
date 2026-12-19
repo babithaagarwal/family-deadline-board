@@ -86,10 +86,17 @@ Save Changes — Render redeploys automatically.
   (`access_type=offline`, `prompt=consent`, `state=familyId`).
 - `GET /api/google/callback` exchanges the code and stores the refresh
   token on the family server-side; it is never returned in API JSON.
+- `POST /api/families/{id}/google/disconnect` revokes + clears the
+  stored refresh token and granted sources.
 - `POST /api/families/{id}/google/sync` refreshes an access token,
   reads Gmail/Calendar, runs each item through the same Gemini
   extraction as photo/paste, and returns
   `[{...extraction, source: "gmail"|"calendar"}]` unsaved.
 - Mail and events are read only to find dates and reminders and are not stored.
-- To disconnect: remove access at https://myaccount.google.com/permissions
-  (a disconnect button in the app is future work).
+- Connect is one-time: after consent the app auto-syncs silently on
+  open (throttled to once per 30 minutes, toast only when something
+  new was added) and the home Sync button hides. Manual Sync now
+  stays on the Automatic sync screen and in Settings.
+- To disconnect: Settings → Disconnect Google (revokes at Google
+  best-effort and clears the stored refresh token + granted sources),
+  or remove access at https://myaccount.google.com/permissions.
