@@ -46,15 +46,20 @@ whole family by default, school-first, and simple enough to open for
   confirm-before-save with source text for everything else
 - Item detail: assign to one or more members (checkbox chips; Everyone = whole family), mark done, delete
 - Menu (☰): How it works, Shopping, Connect Gmail/Calendar, Board
-  members (Add member, rename/remove, tap a photo/initial to add or
-  change their photo), family code share with copy button
+  members (creator first in chips/header/Menu; Add member,
+  rename/remove, tap a photo/initial to add or change their photo),
+  family code share with copy button
 - Settings (⚙️): phone notifications, recovery email, Gmail/Calendar
   sync choices + Disconnect Google, switch family board
 - Automatic sync screen: Gmail-only, Calendar-only, or both (toggles,
   both on by default; connect requests only the ticked read-only
-  scopes); connect once and it auto-syncs silently on app open
-  (throttled to once per 30 minutes, toast only when something new
-  lands; the home Sync button hides once connected). Sync now is the
+  scopes); connect once and the server syncs hourly on its own —
+  new title+date items save to the board and a push notification
+  goes out, even when nobody opens the app — plus a silent
+  auto-sync on app open (throttled to once per 30 minutes, toast
+  only when something new lands; the home Sync button hides once both sources are connected,
+  and when only one is connected home shows e.g. "✓ Calendar
+  connected" plus a Connect Gmail button). Sync now is the
   manual check; both auto-save dates and reminders from the ticked sources
   (Gmail: last 30 days, max 50, wide query — school/ParentSquare/deadline/due/appointment/coupon/bill/RSVP/payment/expires/sale/% off/order/delivery; only near/future-dated extractions kept, per-source found/kept/skipped logged server-side and last-sync added/skipped shown in Settings;
   Calendar: all upcoming events in the next 365 days, paginated) that
@@ -183,7 +188,7 @@ The frontend talks to the live API by default; override with
 
 - [x] Real AI photo extraction (Google Gemini `gemini-2.5-flash`, server-side; backend needs `GEMINI_API_KEY`. Photo + pasted text, auto-save when confident with Undo, confirm otherwise, manual fallback if AI is unavailable)
 - [x] Email recovery for forgotten family codes (code emailed via Resend; backend needs `RESEND_API_KEY`, optional `MAIL_FROM` with a verified sender domain). Email login still planned.
-- [x] Live Gmail + Google Calendar sync (read-only OAuth, connect once then silent auto-sync on app open throttled to 30 minutes, auto-save title+date items with Undo + duplicate skipping, Add/Dismiss confirm for the rest, Disconnect in Settings; backend needs `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET`, setup in `docs/google-sync-setup.md`)
+- [x] Live Gmail + Google Calendar sync (read-only OAuth, connect once then hourly server-side sync with push notification on new items (works with the app closed) + silent auto-sync on app open throttled to 30 minutes, auto-save title+date items with duplicate skipping (Undo on manual/on-open sync), Add/Dismiss confirm for the rest, Disconnect in Settings; backend needs `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET`, setup in `docs/google-sync-setup.md`)
 - [x] Email reminders (day before + morning of, emailed via Resend to the family recovery address; hourly scheduled job, each reminder sent once)
 - [x] Push reminders (web push/VAPID + service worker, day before + morning of alongside email; VAPID keypair auto-generated once and persisted in DB, env vars optional overrides; see `docs/push-notifications-setup.md`. iPhone: Add to Home Screen first)
 - [ ] Verify custom sending domain so recovery emails reach all families
