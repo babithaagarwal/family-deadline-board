@@ -96,11 +96,32 @@ public class ExtractionController {
   // Reused by Google sync: extract a draft from plain text (email/event),
   // or return null if AI is unavailable/fails. Never saves anything.
   public Map<String, Object> extractTextDraft(String text, String today, List<String> people) {
+    return extractTextDraft(text, today, people, false);
+  }
+
+  // gmail=true: strict meaningful-only extraction for inbox sync.
+  public Map<String, Object> extractTextDraft(String text, String today,
+                                              List<String> people, boolean gmail) {
     Map<String, Object> body = new LinkedHashMap<>();
     body.put("today", today == null ? "" : today);
     body.put("people", people == null ? List.of() : people);
+    String extra = gmail
+        ? "\n\nThis is an EMAIL from the family inbox. Keep it ONLY if it "
+          + "needs action or money by a future date: a bill/payment due, a "
+          + "school deadline or form to return/sign, an appointment, an "
+          + "RSVP/sign-up deadline, a delivery arriving that needs someone "
+          + "home, or a coupon of 40% off or more with an expiry date. "
+          + "For anything else — sales and promos under 40% off, free "
+          + "shipping offers, newsletters, holiday/greeting notes, bus or "
+          + "general school announcements with nothing to do, build/CI "
+          + "alerts, receipts for things already paid — return title=\"\", "
+          + "date=\"\", confidence=0. Never use the email's received date "
+          + "as the item date; date must be the future due/event/expiry "
+          + "date stated in the email, else title=\"\" confidence=0."
+        : "";
     ResponseEntity<Map<String, Object>> res =
-        extract(prompt(body, "the notice text below") + "\n\nNotice text:\n" + text, null);
+        extract(prompt(body, "the notice text below") + extra
+            + "\n\nNotice text:\n" + text, null);
     return res.getStatusCode().is2xxSuccessful() ? res.getBody() : null;
   }
 

@@ -77,13 +77,20 @@ public class GoogleSyncController {
   private static final String CALENDAR_SCOPE =
       "https://www.googleapis.com/auth/calendar.readonly";
   private static final List<String> ALL_SOURCES = List.of("gmail", "calendar");
-  // Wide net: school notices (incl. ParentSquare), money, coupons/sales,
-  // orders/deliveries. Extraction + the near/future-date filter below
-  // keep only what belongs on the board.
+  // Meaningful only: money due, school forms/deadlines, appointments,
+  // RSVP/sign-ups, deliveries needing action, big coupons (40%+).
+  // No general sale/promo/newsletter terms — those flooded the board.
+  // Extraction + the strict filter in addProposal enforce the rest.
   private static final String GMAIL_QUERY =
-      "newer_than:30d (school OR ParentSquare OR deadline OR due OR appointment"
-      + " OR coupon OR bill OR RSVP OR payment OR expires OR sale"
-      + " OR \"% off\" OR order OR delivery)";
+      "newer_than:30d (\"payment due\" OR \"amount due\" OR \"balance due\""
+      + " OR \"bill is due\" OR \"due date\" OR \"past due\" OR deadline"
+      + " OR \"permission slip\" OR \"form due\" OR \"please return\""
+      + " OR \"action required\" OR appointment OR RSVP OR \"sign up by\""
+      + " OR \"registration closes\" OR \"out for delivery\""
+      + " OR \"arriving today\" OR \"arriving tomorrow\""
+      + " OR \"40% off\" OR \"45% off\" OR \"50% off\" OR \"55% off\""
+      + " OR \"60% off\" OR \"70% off\" OR \"75% off\" OR \"80% off\")"
+      + " -\"build failed\" -newsletter";
 
   private static final List<String> CATEGORIES = List.of(
       "school", "appointment", "bill", "coupon", "signup", "event",
@@ -371,6 +378,7 @@ public class GoogleSyncController {
     item.assignedTo = "Everyone";
     item.done = false;
     item.sourceText = blankToNull(str(proposal.get("sourceText")));
+    item.source = blankToNull(str(proposal.get("source")));
     if (proposal.get("confidence") instanceof Number n) {
       item.confidence = n.doubleValue();
     }
@@ -439,35 +447,72 @@ public class GoogleSyncController {
     return ResponseEntity.ok(Map.of("connected", false));
   }
 
-  // Returns true when the item was kept as a proposal. Extractions
-  // dated in the past (beyond a 1-day grace) or over a year out are
-  // dropped — a wide Gmail net pulls in plenty of old mail whose dates
-  // have already passed, and those never belong on the board. Dateless
-  // extractions are kept so a manual Sync now can show them as
-  // Add/Dismiss confirm cards.
+  // Returns true when the item was kept as a proposal. Strictly
+  // today/future dates only (no past grace — yesterday's sale under
+  // "Today" is exactly what families complained about). Gmail is
+  // meaningful-only: dateless, non-actionable, promo/sale/newsletter
+  // and under-40%-coupon extractions are dropped here even if the AI
+  // kept them. Calendar dateless items still surface as confirm cards.
   private boolean addProposal(List<Map<String, Object>> proposals, String text,
                               String source, String today, List<String> people) {
     if (text == null || text.isBlank()) return false;
-    Map<String, Object> draft = extraction.extractTextDraft(text, today, people);
+    boolean gmail = "gmail".equals(source);
+    Map<String, Object> draft =
+        extraction.extractTextDraft(text, today, people, gmail);
     if (draft == null) return false;
-    if (!nearOrFutureDate(draft.get("date"), today)) return false;
+    if (!todayOrFutureDate(draft.get("date"), today, gmail)) return false;
+    if (gmail && !meaningfulGmail(draft)) return false;
     Map<String, Object> proposal = new LinkedHashMap<>(draft);
     proposal.put("source", source);
     proposals.add(proposal);
     return true;
   }
 
-  private static boolean nearOrFutureDate(Object rawDate, String today) {
+  private static boolean todayOrFutureDate(Object rawDate, String today,
+                                           boolean requireDate) {
     String date = rawDate == null ? "" : String.valueOf(rawDate).trim();
-    if (date.isBlank()) return true;
+    if (date.isBlank()) return !requireDate;
     try {
       LocalDate parsed = LocalDate.parse(date);
       LocalDate now = LocalDate.parse(today);
-      return !parsed.isBefore(now.minusDays(1))
-          && !parsed.isAfter(now.plusDays(366));
+      return !parsed.isBefore(now) && !parsed.isAfter(now.plusDays(366));
     } catch (Exception e) {
-      return true; // unparseable: frontend confirm card decides
+      return !requireDate;
     }
+  }
+
+  // Deterministic backstop behind the AI prompt: only dues, school
+  // deadlines/forms, appointments, RSVP/sign-ups, deliveries needing
+  // action, and 40%+ coupons survive Gmail sync.
+  private static boolean meaningfulGmail(Map<String, Object> draft) {
+    String title = str(draft.get("title"));
+    String category = str(draft.get("category")).toLowerCase(Locale.ROOT);
+    String action = str(draft.get("actionNeeded"));
+    String all = (title + " " + action + " " + str(draft.get("sourceText"))
+        + " " + str(draft.get("amount"))).toLowerCase(Locale.ROOT);
+    if (title.isBlank() || action.isBlank()) return false;
+    if (draft.get("confidence") instanceof Number n && n.doubleValue() < 0.5) {
+      return false;
+    }
+    // Never: build alerts, newsletters, greetings, general announcements.
+    if (all.matches(".*(build failed|newsletter|happy holidays|holiday note"
+        + "|bus departure|free shipping|shop now|new arrivals).*")) {
+      return false;
+    }
+    // Any percent-off under 40 is a promo, whatever the category.
+    java.util.regex.Matcher pct =
+        java.util.regex.Pattern.compile("(\\d{1,3})\\s*%").matcher(all);
+    int maxPct = -1;
+    while (pct.find()) maxPct = Math.max(maxPct, Integer.parseInt(pct.group(1)));
+    if (maxPct >= 0 && maxPct < 40) return false;
+    if ("coupon".equals(category)) return maxPct >= 40;
+    if (List.of("bill", "school", "appointment", "signup", "event")
+        .contains(category)) {
+      // Sales dressed as events/school still don't belong.
+      return !all.matches(".*\\b(sale|% off|shop|coupon)\\b.*") || maxPct >= 40;
+    }
+    // "other" only for deliveries needing someone home / action.
+    return all.matches(".*(delivery|delivered|arriving|package).*");
   }
 
   private String refreshAccessToken(String refreshToken) throws Exception {
