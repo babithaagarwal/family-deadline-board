@@ -24,10 +24,12 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 
 // Real AI extraction via Google Gemini (server-side only; the API key
 // never reaches the browser). Returns a DRAFT board item; the frontend
-// auto-saves confident reads (>=0.85 with title+date, with Undo) and
+// auto-saves reads with a title+date at >=0.5 confidence (Undo) and
 // sends the rest to the confirm screen. Requires GEMINI_API_KEY;
 // without it (or if Gemini fails) returns 503 so the frontend can fall
 // back to manual entry. No SDK dependency: one POST with
@@ -49,6 +51,18 @@ public class ExtractionController {
   // so the phone is not left spinning. A Dec 19 invite photo died on
   // a single transient 503 with no retry.
   private static final int MAX_ROUNDS = 2;
+  // Photo priority over background Gmail sync: the free Gemini quota
+  // is shared, and hourly sync re-extracting the inbox starved photo
+  // reads ("AI is busy" on a clear invite). Background extraction
+  // (hourly sync) yields while a user photo/text read is in flight or
+  // just finished, pauses after a 429/503, tries fewer models, and
+  // never retries; user reads keep the full model fallback + retry.
+  private static final AtomicInteger USER_EXTRACTS_IN_FLIGHT =
+      new AtomicInteger();
+  private static final AtomicLong LAST_USER_EXTRACT_AT = new AtomicLong();
+  private static final AtomicLong AI_BUSY_UNTIL = new AtomicLong();
+  private static final long USER_PRIORITY_GRACE_MS = 60_000;
+  private static final long BUSY_PAUSE_MS = 10 * 60_000;
   private static final long DEADLINE_MS = 75_000;
   private static final long PER_ATTEMPT_MS = 25_000;
   private static final List<String> FIELDS = List.of(
@@ -89,7 +103,8 @@ public class ExtractionController {
     boolean shopping = "shopping".equals(str(body.get("mode")));
     return extract(shopping
         ? shoppingPrompt(body)
-        : prompt(body, "the attached photo/screenshot of a notice"), imagePart);
+        : prompt(body, "the attached photo/screenshot of a notice"),
+        imagePart, false);
   }
 
   // Pasted-text extraction. Body: {text, today, people}
@@ -99,7 +114,7 @@ public class ExtractionController {
     if (text.isBlank()) {
       return error(HttpStatus.BAD_REQUEST, "text is required");
     }
-    return extract(prompt(body, "the notice text below") + "\n\nNotice text:\n" + text, null);
+    return extract(prompt(body, "the notice text below") + "\n\nNotice text:\n" + text, null, false);
   }
 
   // Reused by Google sync: extract a draft from plain text (email/event),
@@ -111,6 +126,15 @@ public class ExtractionController {
   // gmail=true: strict meaningful-only extraction for inbox sync.
   public Map<String, Object> extractTextDraft(String text, String today,
                                               List<String> people, boolean gmail) {
+    return extractTextDraft(text, today, people, gmail, false);
+  }
+
+  // background=true: hourly sync. Yields to user photo reads and to
+  // the busy pause, so inbox extraction never starves a snapped
+  // invite of quota; skipped messages stay unseen and retry later.
+  public Map<String, Object> extractTextDraft(String text, String today,
+                                              List<String> people, boolean gmail,
+                                              boolean background) {
     Map<String, Object> body = new LinkedHashMap<>();
     body.put("today", today == null ? "" : today);
     body.put("people", people == null ? List.of() : people);
@@ -139,7 +163,7 @@ public class ExtractionController {
         : "";
     ResponseEntity<Map<String, Object>> res =
         extract(prompt(body, "the notice text below") + extra
-            + "\n\nNotice text:\n" + text, null);
+            + "\n\nNotice text:\n" + text, null, background);
     return res.getStatusCode().is2xxSuccessful() ? res.getBody() : null;
   }
 
@@ -216,7 +240,36 @@ public class ExtractionController {
         + "If you cannot tell what the item is, return a low confidence.";
   }
 
-  private ResponseEntity<Map<String, Object>> extract(String prompt, ObjectNode imagePart) {
+  // True when background extraction must wait: a user read is running
+  // or just ran, or Gemini recently said busy/rate-limited.
+  static boolean backgroundMustYield(long now) {
+    return USER_EXTRACTS_IN_FLIGHT.get() > 0
+        || now - LAST_USER_EXTRACT_AT.get() < USER_PRIORITY_GRACE_MS
+        || now < AI_BUSY_UNTIL.get();
+  }
+
+  private ResponseEntity<Map<String, Object>> extract(
+      String prompt, ObjectNode imagePart, boolean background) {
+    if (background && backgroundMustYield(System.currentTimeMillis())) {
+      return error(HttpStatus.SERVICE_UNAVAILABLE,
+          messageForReason("busy"), "busy", true);
+    }
+    if (!background) {
+      USER_EXTRACTS_IN_FLIGHT.incrementAndGet();
+      LAST_USER_EXTRACT_AT.set(System.currentTimeMillis());
+    }
+    try {
+      return extractNow(prompt, imagePart, background);
+    } finally {
+      if (!background) {
+        USER_EXTRACTS_IN_FLIGHT.decrementAndGet();
+        LAST_USER_EXTRACT_AT.set(System.currentTimeMillis());
+      }
+    }
+  }
+
+  private ResponseEntity<Map<String, Object>> extractNow(
+      String prompt, ObjectNode imagePart, boolean background) {
     if (apiKey == null || apiKey.isBlank()) {
       log.warn("GEMINI_API_KEY is not set; AI extraction unavailable");
       return error(HttpStatus.SERVICE_UNAVAILABLE,
@@ -248,10 +301,16 @@ public class ExtractionController {
           "AI couldn't read this — fill the fields below.", "unreadable", true);
     }
 
-    long deadline = System.currentTimeMillis() + DEADLINE_MS;
+    long deadline = System.currentTimeMillis()
+        + (background ? PER_ATTEMPT_MS + 5_000 : DEADLINE_MS);
+    int maxRounds = background ? 1 : MAX_ROUNDS;
     String lastReason = "unavailable";
-    List<String> models = GEMINI_MODELS;
-    for (int round = 1; round <= MAX_ROUNDS && !models.isEmpty(); round++) {
+    // Background tries only the first two models, once each: a quota
+    // wall should cost one or two calls, not a full fallback sweep.
+    List<String> models = background
+        ? GEMINI_MODELS.subList(0, Math.min(2, GEMINI_MODELS.size()))
+        : GEMINI_MODELS;
+    for (int round = 1; round <= maxRounds && !models.isEmpty(); round++) {
       List<String> retryModels = new ArrayList<>();
       for (String model : models) {
         long remaining = deadline - System.currentTimeMillis();
@@ -283,6 +342,11 @@ public class ExtractionController {
               model, res.statusCode(), round,
               errorBody.substring(0, Math.min(300, errorBody.length())));
           lastReason = reasonForStatus(res.statusCode());
+          if ("busy".equals(lastReason)) {
+            // Pause background extraction; user reads still try.
+            AI_BUSY_UNTIL.set(System.currentTimeMillis() + BUSY_PAUSE_MS);
+            if (background) break;
+          }
           if (isRetryableStatus(res.statusCode())) retryModels.add(model);
           // 404 = model not available to this key: next model, no retry.
           // 400/401/403 = request/key problem: other models may still
@@ -302,7 +366,7 @@ public class ExtractionController {
         }
       }
       models = retryModels;
-      if (round < MAX_ROUNDS && !models.isEmpty()) {
+      if (round < maxRounds && !models.isEmpty()) {
         long backoff = round * 1_500L;
         if (System.currentTimeMillis() + backoff >= deadline) break;
         try {

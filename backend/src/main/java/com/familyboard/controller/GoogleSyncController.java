@@ -57,8 +57,9 @@ import java.util.UUID;
 // Google consent, Google redirects back to /api/google/callback, and the
 // refresh token is stored on the Family (never returned in API JSON).
 // POST /api/families/{id}/google/sync reads recent date-and-reminder Gmail
-// messages and upcoming Calendar events, runs each through the same
-// Gemini extraction as photo/paste, and returns PROPOSED items plus
+// messages (only ones not extracted before, capped per sync so the
+// shared Gemini quota stays available for photo reads) and upcoming
+// Calendar events (parsed directly, no AI), and returns PROPOSED items plus
 // per-source found/kept/skipped counts (also logged server-side).
 // That endpoint saves nothing; the frontend auto-saves title+date
 // items and shows Add/Dismiss for the rest. The hourly scheduled job
@@ -108,6 +109,14 @@ public class GoogleSyncController {
       + " -\"trade confirmation\" -\"trade confirmations\""
       + " -from:github.com -from:render.com -from:vercel.com";
 
+  // AI quota guard: extract at most this many NEW Gmail messages per
+  // sync (seen ids are skipped free); the rest wait for the next sync
+  // instead of one hourly run burning the whole free Gemini quota
+  // that photo reads need. Calendar needs no AI at all (parsed
+  // directly), capped only to avoid flooding the board in one sync.
+  private static final int MAX_GMAIL_EXTRACT_PER_SYNC = 10;
+  private static final int MAX_CALENDAR_PER_SYNC = 50;
+  private static final int MAX_SEEN_GMAIL_IDS = 500;
   private static final List<String> CATEGORIES = List.of(
       "school", "appointment", "bill", "coupon", "signup", "event",
       "shopping", "other");
@@ -265,7 +274,8 @@ public class GoogleSyncController {
     }
     try {
       reminders.cleanupPastClutter(familyId);
-      SyncOutcome outcome = fetchProposals(family, selected, people, Set.of());
+      SyncOutcome outcome = fetchProposals(family, selected, people,
+          boardKeys(familyId), false);
       log.info("Google sync family={} sources={} counts={} proposals={}",
           familyId, selected, outcome.counts(), outcome.proposals().size());
       Map<String, Object> result = new LinkedHashMap<>();
@@ -316,39 +326,102 @@ public class GoogleSyncController {
                              Map<String, Object> counts) {}
 
   // Shared fetch + extract for the sync endpoint and the hourly job.
-  // knownKeys (dedupe keys already on the board, hourly job only) lets
-  // Calendar events already saved skip AI extraction entirely; Gmail
-  // still extracts, then dedupes on the extracted title+date.
+  // Quota rules (photo reads share the free Gemini quota and win):
+  // Gmail messages already extracted on an earlier sync are skipped
+  // by message id before any AI call, at most
+  // MAX_GMAIL_EXTRACT_PER_SYNC new ones extract per sync, and the
+  // first AI-busy failure stops Gmail extraction for this run (those
+  // messages stay unseen and retry next sync). Calendar events are
+  // parsed directly with no AI call, deduped against the board.
   private SyncOutcome fetchProposals(Family family, List<String> selected,
                                      List<String> people,
-                                     Set<String> knownKeys) throws Exception {
+                                     Set<String> knownKeys,
+                                     boolean background) throws Exception {
     String today = LocalDate.now().toString();
     String accessToken = refreshAccessToken(family.googleRefreshToken);
     List<Map<String, Object>> proposals = new ArrayList<>();
     Map<String, Object> counts = new LinkedHashMap<>();
     for (String source : ALL_SOURCES) {
       if (!selected.contains(source)) continue;
-      List<String> texts = "gmail".equals(source)
-          ? gmailTexts(accessToken) : calendarTexts(accessToken);
       int kept = 0;
+      int found = 0;
       Map<String, Integer> reasons = new LinkedHashMap<>();
-      for (String text : texts) {
-        if ("calendar".equals(source) && knownKeys.contains(calendarKey(text))) {
-          reasons.merge("duplicate", 1, Integer::sum);
-          continue;
+      if ("gmail".equals(source)) {
+        List<String> ids = gmailMessageIds(accessToken);
+        found = ids.size();
+        Set<String> seen = family.seenGmailIds();
+        List<String> fresh = new ArrayList<>();
+        for (String id : ids) {
+          if (seen.contains(id)) reasons.merge("duplicate", 1, Integer::sum);
+          else fresh.add(id);
         }
-        String reason = addProposal(proposals, text, source, today, people);
-        if ("kept".equals(reason)) kept++;
-        else reasons.merge(reason, 1, Integer::sum);
+        // Oldest new mail first, so capped-out messages are the
+        // newest ones and stay in the next sync's window.
+        java.util.Collections.reverse(fresh);
+        int extracted = 0;
+        List<String> processed = new ArrayList<>();
+        for (String id : fresh) {
+          if (extracted >= MAX_GMAIL_EXTRACT_PER_SYNC) {
+            reasons.merge("deferred", 1, Integer::sum);
+            continue;
+          }
+          String text = gmailText(accessToken, id);
+          extracted++;
+          String reason = addProposal(proposals, text, source, today,
+              people, background);
+          if ("aiFailed".equals(reason)) {
+            // AI busy/unavailable: stop here instead of hammering it
+            // with every remaining message. This and the rest stay
+            // unseen, so the next sync retries them.
+            reasons.merge("aiBusy", 1, Integer::sum);
+            int remaining = fresh.size() - processed.size() - 1;
+            if (remaining > 0) reasons.merge("deferred", remaining, Integer::sum);
+            break;
+          }
+          processed.add(id);
+          if ("kept".equals(reason)) kept++;
+          else reasons.merge(reason, 1, Integer::sum);
+        }
+        if (!processed.isEmpty()) {
+          family.rememberGmailIds(processed, MAX_SEEN_GMAIL_IDS);
+          families.save(family);
+        }
+      } else {
+        List<String> texts = calendarTexts(accessToken);
+        found = texts.size();
+        for (String text : texts) {
+          if (knownKeys.contains(calendarKey(text))) {
+            reasons.merge("duplicate", 1, Integer::sum);
+            continue;
+          }
+          if (kept >= MAX_CALENDAR_PER_SYNC) {
+            reasons.merge("deferred", 1, Integer::sum);
+            continue;
+          }
+          String reason = addDraft(proposals, calendarDraft(text, people),
+              source, today);
+          if ("kept".equals(reason)) kept++;
+          else reasons.merge(reason, 1, Integer::sum);
+        }
       }
       Map<String, Object> sourceCounts = new LinkedHashMap<>();
-      sourceCounts.put("found", texts.size());
+      sourceCounts.put("found", found);
       sourceCounts.put("kept", kept);
-      sourceCounts.put("skipped", texts.size() - kept);
+      sourceCounts.put("skipped", found - kept);
       sourceCounts.put("reasons", reasons);
       counts.put(source, sourceCounts);
     }
     return new SyncOutcome(proposals, counts);
+  }
+
+  // Dedupe keys for everything already on the board.
+  private Set<String> boardKeys(UUID familyId) {
+    Set<String> keys = new HashSet<>();
+    for (BoardItem item : items.findByFamilyIdOrderByDateAscTimeAsc(familyId)) {
+      keys.add(dedupeKey(item.title,
+          item.date == null ? "" : item.date.toString()));
+    }
+    return keys;
   }
 
   // Hourly server-side sync for every connected family, so new mail /
@@ -380,12 +453,10 @@ public class GoogleSyncController {
     List<String> stored = parseSources(family.googleSources);
     List<String> selected = stored.isEmpty() ? ALL_SOURCES : stored;
     List<String> people = people(null, family);
-    Set<String> seen = new HashSet<>();
-    for (BoardItem item : items.findByFamilyIdOrderByDateAscTimeAsc(family.id)) {
-      seen.add(dedupeKey(item.title,
-          item.date == null ? "" : item.date.toString()));
-    }
-    SyncOutcome outcome = fetchProposals(family, selected, people, seen);
+    Set<String> seen = boardKeys(family.id);
+    // Background: yields AI quota to photo reads (see
+    // ExtractionController); deferred mail retries next hour.
+    SyncOutcome outcome = fetchProposals(family, selected, people, seen, true);
     List<BoardItem> added = new ArrayList<>();
     int gmailAdded = 0;
     int calendarAdded = 0;
@@ -504,6 +575,7 @@ public class GoogleSyncController {
     family.googleLastSyncAtMillis = null;
     family.googleLastGmailAdded = null;
     family.googleLastCalendarAdded = null;
+    family.gmailSeenIdsJson = null;
     families.save(family);
     if (refreshToken != null && !refreshToken.isBlank()) {
       try {
@@ -526,12 +598,21 @@ public class GoogleSyncController {
   // and under-40%-coupon extractions are dropped here even if the AI
   // kept them. Calendar dateless items still surface as confirm cards.
   private String addProposal(List<Map<String, Object>> proposals, String text,
-                             String source, String today, List<String> people) {
+                             String source, String today, List<String> people,
+                             boolean background) {
     if (text == null || text.isBlank()) return "empty";
     boolean gmail = "gmail".equals(source);
     Map<String, Object> draft =
-        extraction.extractTextDraft(text, today, people, gmail);
+        extraction.extractTextDraft(text, today, people, gmail, background);
     if (draft == null) return "aiFailed";
+    return addDraft(proposals, draft, source, today);
+  }
+
+  private String addDraft(List<Map<String, Object>> proposals,
+                          Map<String, Object> draft, String source,
+                          String today) {
+    boolean gmail = "gmail".equals(source);
+    if (draft == null) return "empty";
     if (str(draft.get("title")).isBlank()) return "notMeaningful";
     if (!todayOrFutureDate(draft.get("date"), today, gmail)) {
       return str(draft.get("date")).isBlank() ? "noDate" : "pastDate";
@@ -541,6 +622,45 @@ public class GoogleSyncController {
     proposal.put("source", source);
     proposals.add(proposal);
     return "kept";
+  }
+
+  // Calendar events are already structured (summary/start/location),
+  // so they are parsed directly — no Gemini call, no quota spent.
+  // Person is a member named in the title/description, else Everyone
+  // (never guessed), same rule as AI extraction.
+  static Map<String, Object> calendarDraft(String text, List<String> people) {
+    if (text == null || !text.startsWith("Calendar event: ")) return null;
+    String[] lines = text.split("\n", 4);
+    String title = lines[0].substring("Calendar event: ".length()).trim();
+    String start = lines.length > 1 && lines[1].startsWith("Starts: ")
+        ? lines[1].substring("Starts: ".length()).trim() : "";
+    String location = lines.length > 2 && lines[2].startsWith("Location: ")
+        ? lines[2].substring("Location: ".length()).trim() : "";
+    String description = lines.length > 3 ? lines[3].trim() : "";
+    if (title.isBlank() || start.length() < 10) return null;
+    String person = "Everyone";
+    String haystack = (title + " " + description).toLowerCase(Locale.ROOT);
+    for (String name : people) {
+      if (name != null && !name.isBlank()
+          && !"Everyone".equalsIgnoreCase(name)
+          && haystack.contains(name.toLowerCase(Locale.ROOT))) {
+        person = name;
+        break;
+      }
+    }
+    Map<String, Object> draft = new LinkedHashMap<>();
+    draft.put("title", title);
+    draft.put("person", person);
+    draft.put("category", "event");
+    draft.put("date", start.substring(0, 10));
+    draft.put("time", start.length() >= 16 && start.charAt(10) == 'T'
+        ? start.substring(11, 16) : "");
+    draft.put("location", location);
+    draft.put("amount", "");
+    draft.put("actionNeeded", "");
+    draft.put("sourceText", "Calendar event: " + title);
+    draft.put("confidence", 0.9);
+    return draft;
   }
 
   private static boolean todayOrFutureDate(Object rawDate, String today,
@@ -679,26 +799,32 @@ public class GoogleSyncController {
 
   // --- Gmail (read-only) ---
 
-  private List<String> gmailTexts(String accessToken) throws Exception {
+  // Message ids matching the meaningful-only query, newest first.
+  // Bodies are fetched one by one only for unseen ids within the
+  // per-sync extraction cap, so seen mail costs no Gmail fetch either.
+  private List<String> gmailMessageIds(String accessToken) throws Exception {
     String listUrl = "https://gmail.googleapis.com/gmail/v1/users/me/messages"
         + "?maxResults=50&q=" + enc(GMAIL_QUERY);
     JsonNode list = getJson(listUrl, accessToken);
-    List<String> texts = new ArrayList<>();
+    List<String> ids = new ArrayList<>();
     for (JsonNode msg : list.path("messages")) {
       String id = msg.path("id").asText("");
-      if (id.isBlank()) continue;
-      JsonNode full = getJson(
-          "https://gmail.googleapis.com/gmail/v1/users/me/messages/" + enc(id)
-              + "?format=full", accessToken);
-      String subject = header(full, "Subject");
-      String from = header(full, "From");
-      String date = header(full, "Date");
-      String bodyText = bodyText(full.path("payload"));
-      if (bodyText.isBlank()) bodyText = full.path("snippet").asText("");
-      texts.add("Email subject: " + subject + "\nFrom: " + from
-          + "\nDate: " + date + "\n\n" + truncate(bodyText, 4000));
+      if (!id.isBlank()) ids.add(id);
     }
-    return texts;
+    return ids;
+  }
+
+  private String gmailText(String accessToken, String id) throws Exception {
+    JsonNode full = getJson(
+        "https://gmail.googleapis.com/gmail/v1/users/me/messages/" + enc(id)
+            + "?format=full", accessToken);
+    String subject = header(full, "Subject");
+    String from = header(full, "From");
+    String date = header(full, "Date");
+    String bodyText = bodyText(full.path("payload"));
+    if (bodyText.isBlank()) bodyText = full.path("snippet").asText("");
+    return "Email subject: " + subject + "\nFrom: " + from
+        + "\nDate: " + date + "\n\n" + truncate(bodyText, 4000);
   }
 
   private String header(JsonNode message, String name) {
