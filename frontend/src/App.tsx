@@ -890,24 +890,80 @@ export default function App() {
     recognitionRef.current = null;
   }, []);
 
-  // Returning from Google consent: /?google=connected|error
+  // Returning from Google consent:
+  // /?google=connected|error&familyId=<uuid>
+  // The callback carries familyId because consent may have started on
+  // family-deadline-board.vercel.app while this redirect lands on
+  // snapnudge.vercel.app — a different origin whose localStorage has
+  // no saved family, which used to dump the user on Create board.
+  // Adopt that family immediately (Board home, not the start screen),
+  // then fill in name/code/members from the API.
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const google = params.get("google");
     if (!google) return;
+    const returnedFamilyId = params.get("familyId") ?? "";
     navDepthRef.current = 0;
     window.history.replaceState({ snapScreen: "board", snapDepth: 0 }, "", window.location.pathname);
+    const savedFamilyId = localStorage.getItem(FAMILY_ID_KEY) ?? "";
+    const fid = isUuid(returnedFamilyId) ? returnedFamilyId : savedFamilyId;
+    if (fid && fid !== savedFamilyId) {
+      let cachedMembers: string[] = [];
+      try {
+        const parsed = JSON.parse(
+          localStorage.getItem(`snapnudge-members:${fid}`) ?? "[]");
+        if (Array.isArray(parsed)) {
+          cachedMembers = parsed.filter(m => typeof m === "string");
+        }
+      } catch { /* cache is best-effort */ }
+      adoptFamily(fid, "", "", cachedMembers, google === "connected");
+      void getFamily(fid).then(fam => {
+        // Ignore a late answer if the user already switched boards.
+        if ((localStorage.getItem(FAMILY_ID_KEY) ?? "") !== fid) return;
+        if (fam.inviteCode) {
+          localStorage.setItem(INVITE_CODE_KEY, fam.inviteCode);
+          setInviteCode(fam.inviteCode);
+        }
+        if (fam.name) {
+          localStorage.setItem(FAMILY_NAME_KEY, fam.name);
+          setFamilyName(fam.name);
+        }
+        if (Array.isArray(fam.members)) {
+          setMembers(fam.members);
+          try {
+            localStorage.setItem(
+              `snapnudge-members:${fid}`, JSON.stringify(fam.members));
+          } catch { /* cache is best-effort */ }
+        }
+        if (typeof fam.googleConnected === "boolean") {
+          setGoogleConnected(fam.googleConnected);
+          if (!fam.googleConnected) {
+            setConnectedSources([]);
+          } else if (fam.googleConnectedSources?.length) {
+            setConnectedSources(fam.googleConnectedSources);
+            setSyncGmail(fam.googleConnectedSources.includes("gmail"));
+            setSyncCalendar(fam.googleConnectedSources.includes("calendar"));
+          }
+        }
+      }).catch(() => { /* board still loads by familyId; refresh retries */ });
+    }
     if (google === "connected") {
       setGoogleConnected(true);
+      showScreen("board");
       // One-time connect: back to the board, auto-sync runs on its own
       // (clear the throttle so this first sync isn't skipped).
-      const fid = localStorage.getItem(FAMILY_ID_KEY) ?? "";
       if (fid) localStorage.removeItem(`snapnudge-google-autosync:${fid}`);
       setToast("Google connected ✓ — syncing automatically");
-    } else {
+    } else if (fid) {
       setScreen("automatic");
       setGoogleSyncError("Google connect didn't finish. Try Connect again.");
+    } else {
+      setGoogleSyncError("Google connect didn't finish. Try Connect again.");
+      setToast("Google connect didn't finish. Try Connect again.");
     }
+    // adoptFamily/showScreen are stable enough for this one-shot
+    // return-from-consent handling.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // Cache items per family for the offline fallback.
@@ -990,17 +1046,25 @@ export default function App() {
     return () => clearTimeout(timer);
   }, [familyId, online, syncFailures, refreshItems]);
 
-  function adoptFamily(id: string, code: string, name: string, familyMembers: string[] = []) {
+  function adoptFamily(
+    id: string, code: string, name: string, familyMembers: string[] = [],
+    googleConnectedAfter = false,
+  ) {
     localStorage.setItem(FAMILY_ID_KEY, id);
     localStorage.setItem(INVITE_CODE_KEY, code);
     localStorage.setItem(FAMILY_NAME_KEY, name);
     try {
       localStorage.setItem(`snapnudge-members:${id}`, JSON.stringify(familyMembers));
     } catch { /* cache is best-effort */ }
-    setInviteCode(code); setFamilyName(name); setOnline(null); setItems([]);
+    setInviteCode(code); setFamilyName(name); setOnline(null);
+    setItems(loadCachedItems(id));
     setMembers(familyMembers); setFilter("All");
-    setGoogleConnected(false); setConnectedSources([]); setProposals([]); setSyncAdded([]); setLastSync(null);
-    setMemberPhotos({});
+    setGoogleConnected(googleConnectedAfter); setConnectedSources([]);
+    setProposals([]); setSyncAdded([]); setLastSync(loadLastSync(id));
+    try {
+      setMemberPhotos(JSON.parse(
+        localStorage.getItem(`snapnudge-photos:${id}`) ?? "{}"));
+    } catch { setMemberPhotos({}); }
     setFamilyId(id); replaceScreen("board");
   }
 
