@@ -12,6 +12,7 @@ import java.util.*;
 public class BoardController {
   private final BoardItemRepository items; private final FamilyRepository families;
   private final MemberPhotoRepository photos;
+  private final RoutineRepository routines;
   private final RecoveryMailService recoveryMail;
   private final ReminderService reminders;
   // Order only for migrating pre-members boards: names already in use on
@@ -20,8 +21,9 @@ public class BoardController {
   private static final List<String> LEGACY_ORDER =
       List.of("Babitha", "Suresh", "Aarushi", "Ishita");
   public BoardController(BoardItemRepository i, FamilyRepository f,
-      MemberPhotoRepository ph, RecoveryMailService r, ReminderService rem){
-    items=i;families=f;photos=ph;recoveryMail=r;reminders=rem;
+      MemberPhotoRepository ph, RoutineRepository rt,
+      RecoveryMailService r, ReminderService rem){
+    items=i;families=f;photos=ph;routines=rt;recoveryMail=r;reminders=rem;
   }
   @PostMapping("/families") public ResponseEntity<?> createFamily(@RequestBody Family fam){
     List<String> members = normalizeMembers(fam.members);
@@ -34,6 +36,9 @@ public class BoardController {
     fam.recoveryEmail = normalizeEmail(fam.recoveryEmail);
     fam.googleRefreshToken = null;
     fam.googleSources = null;
+    fam.googleLastSyncAtMillis = null;
+    fam.googleLastGmailAdded = null;
+    fam.googleLastCalendarAdded = null;
     fam.membersRestored = Boolean.TRUE; // members asked at create; no repair
     fam.applyMembers(members);
     return ResponseEntity.ok(families.save(fam));
@@ -104,6 +109,12 @@ public class BoardController {
           } else {
             photo.person = to; photos.save(photo);
           }
+        }
+      }
+      for (Routine routine : routines.findByFamilyIdOrderByTimeAscTitleAsc(familyId)) {
+        String person = remap(routine.person, renames, removed);
+        if (!Objects.equals(person, routine.person)) {
+          routine.person = person; routines.save(routine);
         }
       }
     }

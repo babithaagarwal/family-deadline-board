@@ -14,6 +14,11 @@ export interface ApiFamily {
   // Server-side Google connection state (token never leaves backend).
   googleConnected?: boolean;
   googleConnectedSources?: GoogleSource[] | null;
+  // Latest completed sync (hourly server job or any phone), stamped
+  // server-side. Null added = that source was not part of that sync.
+  googleLastSyncAtMillis?: number | null;
+  googleLastGmailAdded?: number | null;
+  googleLastCalendarAdded?: number | null;
 }
 
 // Backend BoardItem as serialized by Jackson. LocalDate/LocalTime may arrive
@@ -227,6 +232,22 @@ export async function syncGoogle(
   // Older backends returned the proposals array alone.
   if (Array.isArray(raw)) return { proposals: raw, counts: {} };
   return { proposals: raw.proposals ?? [], counts: raw.counts ?? {} };
+}
+
+// Report a phone sync's actual additions (per source synced) so the
+// server stamps the true last-sync time + counts for Settings.
+export function reportGoogleSyncResult(
+  familyId: string,
+  added: Partial<Record<GoogleSource, number>>,
+): Promise<{ googleLastSyncAtMillis: number }> {
+  return request(`/families/${familyId}/google/sync-result`, {
+    method: "POST",
+    body: JSON.stringify({
+      ...(added.gmail !== undefined ? { gmailAdded: added.gmail } : {}),
+      ...(added.calendar !== undefined
+        ? { calendarAdded: added.calendar } : {}),
+    }),
+  });
 }
 
 // Disconnect Google (Settings): backend revokes + clears the stored
