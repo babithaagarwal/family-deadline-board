@@ -5,6 +5,7 @@ import com.familyboard.model.Family;
 import com.familyboard.repository.BoardItemRepository;
 import com.familyboard.repository.FamilyRepository;
 import com.familyboard.service.PushNotificationService;
+import com.familyboard.service.ReminderService;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
@@ -101,6 +102,7 @@ public class GoogleSyncController {
   private final FamilyRepository families;
   private final BoardItemRepository items;
   private final PushNotificationService push;
+  private final ReminderService reminders;
   private final ExtractionController extraction;
   private final String clientId;
   private final String clientSecret;
@@ -114,6 +116,7 @@ public class GoogleSyncController {
       FamilyRepository families,
       BoardItemRepository items,
       PushNotificationService push,
+      ReminderService reminders,
       ExtractionController extraction,
       @Value("${GOOGLE_CLIENT_ID:}") String clientId,
       @Value("${GOOGLE_CLIENT_SECRET:}") String clientSecret,
@@ -123,6 +126,7 @@ public class GoogleSyncController {
     this.families = families;
     this.items = items;
     this.push = push;
+    this.reminders = reminders;
     this.extraction = extraction;
     this.clientId = clientId;
     this.clientSecret = clientSecret;
@@ -245,6 +249,7 @@ public class GoogleSyncController {
       selected = grantedOnly;
     }
     try {
+      reminders.cleanupPastClutter(familyId);
       SyncOutcome outcome = fetchProposals(family, selected, people, Set.of());
       log.info("Google sync family={} sources={} counts={} proposals={}",
           familyId, selected, outcome.counts(), outcome.proposals().size());
@@ -315,6 +320,7 @@ public class GoogleSyncController {
   }
 
   private void syncFamilyServerSide(Family family) throws Exception {
+    reminders.cleanupPastClutter(family.id);
     List<String> stored = parseSources(family.googleSources);
     List<String> selected = stored.isEmpty() ? ALL_SOURCES : stored;
     List<String> people = people(null, family);
@@ -494,9 +500,12 @@ public class GoogleSyncController {
     if (draft.get("confidence") instanceof Number n && n.doubleValue() < 0.5) {
       return false;
     }
-    // Never: build alerts, newsletters, greetings, general announcements.
-    if (all.matches(".*(build failed|newsletter|happy holidays|holiday note"
-        + "|bus departure|free shipping|shop now|new arrivals).*")) {
+    // Never: sales/deals/promos/newsletters/greetings, any percent.
+    // A 50%-off sale is still a sale, not a coupon.
+    if (all.matches(".*(build failed|newsletter|morning edition|daily edition"
+        + "|happy holidays|holiday note|bus departure|free shipping"
+        + "|shop now|shop the|new arrivals|sweaters?|\\bsale\\b|\\bdeals?\\b"
+        + "|last day|ends today|check deals|review offer).*")) {
       return false;
     }
     // Any percent-off under 40 is a promo, whatever the category.
@@ -505,11 +514,15 @@ public class GoogleSyncController {
     int maxPct = -1;
     while (pct.find()) maxPct = Math.max(maxPct, Integer.parseInt(pct.group(1)));
     if (maxPct >= 0 && maxPct < 40) return false;
-    if ("coupon".equals(category)) return maxPct >= 40;
+    // Real coupons only: 40%+, explicit coupon wording, and an expiry.
+    if ("coupon".equals(category)) {
+      return maxPct >= 40
+          && all.matches(".*\\b(coupon|promo code|code)\\b.*")
+          && all.matches(".*(expir|valid (until|through|thru)|use by|redeem by).*");
+    }
     if (List.of("bill", "school", "appointment", "signup", "event")
         .contains(category)) {
-      // Sales dressed as events/school still don't belong.
-      return !all.matches(".*\\b(sale|% off|shop|coupon)\\b.*") || maxPct >= 40;
+      return !all.matches(".*(% off|\\bshop\\b|coupon).*");
     }
     // "other" only for deliveries needing someone home / action.
     return all.matches(".*(delivery|delivered|arriving|package).*");
