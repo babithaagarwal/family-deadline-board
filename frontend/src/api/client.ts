@@ -11,6 +11,9 @@ export interface ApiFamily {
   inviteCode: string;
   recoveryEmail?: string | null;
   members?: string[] | null;
+  // Server-side Google connection state (token never leaves backend).
+  googleConnected?: boolean;
+  googleConnectedSources?: GoogleSource[] | null;
 }
 
 // Backend BoardItem as serialized by Jackson. LocalDate/LocalTime may arrive
@@ -200,6 +203,16 @@ export function syncGoogle(
   return request<GoogleProposal[]>(`/families/${familyId}/google/sync`, {
     method: "POST",
     body: JSON.stringify({ people, sources }),
+  });
+}
+
+// Disconnect Google (Settings): backend revokes + clears the stored
+// refresh token and granted sources; auto-sync stops until reconnect.
+export function disconnectGoogle(
+  familyId: string,
+): Promise<{ connected: boolean }> {
+  return request<{ connected: boolean }>(`/families/${familyId}/google/disconnect`, {
+    method: "POST",
   });
 }
 
