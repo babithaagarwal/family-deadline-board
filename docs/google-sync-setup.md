@@ -97,10 +97,17 @@ Save Changes — Render redeploys automatically.
   `{proposals: [{...extraction, source: "gmail"|"calendar"}], counts}`
   unsaved.
 - Mail and events are read only to find dates and reminders and are not stored.
-- Connect is one-time: after consent the app auto-syncs silently on
-  open (throttled to once per 30 minutes, toast only when something
-  new was added) and the home Sync button hides. Manual Sync now
-  stays on the Automatic sync screen and in Settings.
+- Connect is one-time: after consent the backend syncs every
+  connected family hourly on its own — new title+date items save to
+  the board server-side (duplicates skipped, dateless extractions
+  still wait for a manual Sync now confirm card) and a push
+  notification goes to subscribed phones, so nobody has to open the
+  app. Opening the app also auto-syncs silently (throttled to once
+  per 30 minutes, toast only when something new was added) and the
+  home Sync button hides. Manual Sync now stays on the Automatic
+  sync screen and in Settings. (Free Render tier sleeps when idle;
+  the keep-warm ping keeps the hourly job running, otherwise it
+  catches up on the next wake.)
 - To disconnect: Settings → Disconnect Google (revokes at Google
   best-effort and clears the stored refresh token + granted sources),
   or remove access at https://myaccount.google.com/permissions.
