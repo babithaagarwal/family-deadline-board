@@ -278,6 +278,40 @@ public class GoogleSyncController {
     }
   }
 
+  // A phone's Sync now / on-open auto-sync saves its items itself, so
+  // it reports back how many it actually added per source (a source
+  // absent from the body was not synced). Stamped server-side so
+  // Settings shows the true latest sync — hourly job included — on
+  // every phone, not just the phone that tapped Sync now.
+  @PostMapping("/families/{familyId}/google/sync-result")
+  public ResponseEntity<?> syncResult(
+      @PathVariable UUID familyId,
+      @RequestBody(required = false) Map<String, Object> body) {
+    Family family = families.findById(familyId).orElse(null);
+    if (family == null) return error(HttpStatus.NOT_FOUND, "Unknown family");
+    Integer gmailAdded = addedCount(body, "gmailAdded");
+    Integer calendarAdded = addedCount(body, "calendarAdded");
+    if (gmailAdded == null && calendarAdded == null) {
+      return error(HttpStatus.BAD_REQUEST, "Nothing synced");
+    }
+    recordLastSync(family, gmailAdded, calendarAdded);
+    return ResponseEntity.ok(Map.of(
+        "googleLastSyncAtMillis", family.googleLastSyncAtMillis));
+  }
+
+  private static Integer addedCount(Map<String, Object> body, String key) {
+    if (body == null || !(body.get(key) instanceof Number n)) return null;
+    return Math.max(0, n.intValue());
+  }
+
+  private void recordLastSync(Family family, Integer gmailAdded,
+                              Integer calendarAdded) {
+    family.googleLastSyncAtMillis = System.currentTimeMillis();
+    family.googleLastGmailAdded = gmailAdded;
+    family.googleLastCalendarAdded = calendarAdded;
+    families.save(family);
+  }
+
   private record SyncOutcome(List<Map<String, Object>> proposals,
                              Map<String, Object> counts) {}
 
@@ -353,13 +387,20 @@ public class GoogleSyncController {
     }
     SyncOutcome outcome = fetchProposals(family, selected, people, seen);
     List<BoardItem> added = new ArrayList<>();
+    int gmailAdded = 0;
+    int calendarAdded = 0;
     for (Map<String, Object> proposal : outcome.proposals()) {
       BoardItem item = toBoardItem(family, proposal, people);
       if (item == null) continue;
       String key = dedupeKey(item.title, item.date.toString());
       if (!seen.add(key)) continue;
       added.add(items.save(item));
+      if ("gmail".equals(item.source)) gmailAdded++;
+      else if ("calendar".equals(item.source)) calendarAdded++;
     }
+    recordLastSync(family,
+        selected.contains("gmail") ? gmailAdded : null,
+        selected.contains("calendar") ? calendarAdded : null);
     log.info("Hourly Google sync family={} sources={} counts={} added={}",
         family.id, selected, outcome.counts(), added.size());
     if (!added.isEmpty()) {
@@ -460,6 +501,9 @@ public class GoogleSyncController {
     String refreshToken = family.googleRefreshToken;
     family.googleRefreshToken = null;
     family.googleSources = null;
+    family.googleLastSyncAtMillis = null;
+    family.googleLastGmailAdded = null;
+    family.googleLastCalendarAdded = null;
     families.save(family);
     if (refreshToken != null && !refreshToken.isBlank()) {
       try {
