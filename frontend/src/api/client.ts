@@ -192,18 +192,30 @@ export interface GoogleProposal extends ExtractionDraft {
   source: GoogleSource;
 }
 
+// Per-source tallies from one sync: messages/events read, proposals
+// kept (near/future dates), and the rest skipped server-side.
+export interface GoogleSourceCounts { found: number; kept: number; skipped: number; }
+export interface GoogleSyncResult {
+  proposals: GoogleProposal[];
+  counts: Partial<Record<GoogleSource, GoogleSourceCounts>>;
+}
+
 export function googleConnectUrl(familyId: string, sources: GoogleSource[]): string {
   return `${API_BASE}/google/connect?familyId=${encodeURIComponent(familyId)}`
     + `&sources=${encodeURIComponent(sources.join(","))}`;
 }
 
-export function syncGoogle(
+export async function syncGoogle(
   familyId: string, people: string[], sources: GoogleSource[],
-): Promise<GoogleProposal[]> {
-  return request<GoogleProposal[]>(`/families/${familyId}/google/sync`, {
-    method: "POST",
-    body: JSON.stringify({ people, sources }),
-  });
+): Promise<GoogleSyncResult> {
+  const raw = await request<GoogleSyncResult | GoogleProposal[]>(
+    `/families/${familyId}/google/sync`, {
+      method: "POST",
+      body: JSON.stringify({ people, sources }),
+    });
+  // Older backends returned the proposals array alone.
+  if (Array.isArray(raw)) return { proposals: raw, counts: {} };
+  return { proposals: raw.proposals ?? [], counts: raw.counts ?? {} };
 }
 
 // Disconnect Google (Settings): backend revokes + clears the stored
