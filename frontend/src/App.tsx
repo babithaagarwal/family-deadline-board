@@ -1605,6 +1605,7 @@ export default function App() {
             amount: d.amount || undefined, actionNeeded: d.actionNeeded || undefined,
             assignedTo: "Everyone",
             done: false, sourceText: d.sourceText || undefined,
+            source: proposal.source,
           });
           const item = toBoardItem(created);
           added.push({ item, source: proposal.source });
@@ -1715,6 +1716,7 @@ export default function App() {
         amount: d.amount || undefined, actionNeeded: d.actionNeeded || undefined,
         assignedTo: "Everyone",
         done: false, sourceText: d.sourceText || undefined,
+        source: proposal.source,
       });
       const item = toBoardItem(created);
       setItems(prev => [...prev, item]);
