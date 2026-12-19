@@ -106,7 +106,7 @@ public class BoardController {
       }
     }
     fam.membersRestored = Boolean.TRUE; // explicit Menu edit always sticks
-    fam.applyMembers(next);
+    fam.applyMembers(creatorFirst(fam, next));
     return ResponseEntity.ok(families.save(fam));
   }
   // assignedTo is a comma-separated member list ("Everyone" exclusive);
@@ -161,14 +161,21 @@ public class BoardController {
             for (String name : item.assignedTo.split(",")) addName(restored, name);
         }
         for (MemberPhoto photo : photos.findByFamilyId(fam.id))
-          addName(restored, photo.person);
+          addName(restored, "__family__".equals(photo.person) ? null : photo.person);
       }
       fam.membersRestored = Boolean.TRUE;
       fam.applyMembers(new ArrayList<>(restored));
       return families.save(fam);
     }
     if (fam.membersJson != null) {
-      fam.members = fam.storedMembers();
+      List<String> stored = fam.storedMembers();
+      List<String> ordered = creatorFirst(fam, stored);
+      if (!ordered.equals(stored)) {
+        // Persist creator-first order so every phone agrees.
+        fam.applyMembers(ordered);
+        return families.save(fam);
+      }
+      fam.members = stored;
       return fam;
     }
     LinkedHashSet<String> seen = new LinkedHashSet<>();
@@ -177,13 +184,32 @@ public class BoardController {
       if (item.assignedTo != null)
         for (String name : item.assignedTo.split(",")) addName(seen, name);
     }
-    for (MemberPhoto photo : photos.findByFamilyId(fam.id)) addName(seen, photo.person);
+    for (MemberPhoto photo : photos.findByFamilyId(fam.id)) addName(seen, "__family__".equals(photo.person) ? null : photo.person);
     List<String> derived = new ArrayList<>();
     for (String legacy : LEGACY_ORDER) if (seen.remove(legacy)) derived.add(legacy);
     derived.addAll(seen);
     fam.membersRestored = Boolean.TRUE;
     fam.applyMembers(derived);
     return families.save(fam);
+  }
+  // Creator first: on the original Agarwal Pariwar board (created by
+  // Babitha) the stored order put Aarushi first, from the pre-members
+  // migration / manual Menu adds. Reorder only names already present —
+  // Babitha, Suresh, Aarushi, Ishita, then extras in stored order — so
+  // intentional removals/renames still stick and nothing is re-added.
+  // Other boards keep create order (first name entered = creator).
+  private static List<String> creatorFirst(Family fam, List<String> names){
+    boolean agarwalPariwar = fam.name != null
+        && fam.name.trim().replaceAll("\\s+", " ")
+            .equalsIgnoreCase("Agarwal Pariwar");
+    if (!agarwalPariwar) return names;
+    List<String> ordered = new ArrayList<>();
+    for (String legacy : LEGACY_ORDER)
+      for (String name : names)
+        if (name.equalsIgnoreCase(legacy) && !ordered.contains(name))
+          ordered.add(name);
+    for (String name : names) if (!ordered.contains(name)) ordered.add(name);
+    return ordered;
   }
   private static void addName(Set<String> seen, String name){
     if (name == null) return;

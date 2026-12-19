@@ -1,7 +1,10 @@
 package com.familyboard.controller;
 
+import com.familyboard.model.BoardItem;
 import com.familyboard.model.Family;
+import com.familyboard.repository.BoardItemRepository;
 import com.familyboard.repository.FamilyRepository;
+import com.familyboard.service.PushNotificationService;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
@@ -10,6 +13,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -27,17 +31,24 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.LocalTime;
+import java.time.format.DateTimeFormatter;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 // Live Gmail and/or Google Calendar sync (read-only). Connect once;
-// the frontend auto-syncs silently on app open (throttled) and
-// auto-saves title+date items with duplicate skipping.
+// the server then syncs hourly on its own (saving new title+date
+// items server-side and pushing a notification when something new
+// lands, so families hear about it without opening the app), and
+// the frontend also auto-syncs silently on app open (throttled).
 // The family picks Gmail only, Calendar only, or both; connect requests
 // only the chosen scopes and sync only fetches the chosen sources.
 //
@@ -48,8 +59,11 @@ import java.util.UUID;
 // messages and upcoming Calendar events, runs each through the same
 // Gemini extraction as photo/paste, and returns PROPOSED items plus
 // per-source found/kept/skipped counts (also logged server-side).
-// Nothing is saved here; the frontend auto-saves title+date items and
-// shows Add/Dismiss for the rest.
+// That endpoint saves nothing; the frontend auto-saves title+date
+// items and shows Add/Dismiss for the rest. The hourly scheduled job
+// below runs the same fetch/extract, dedupes against the board, and
+// saves new title+date items itself (dateless ones still wait for a
+// manual Sync now confirm card).
 //
 // Requires GOOGLE_CLIENT_ID + GOOGLE_CLIENT_SECRET (see
 // docs/google-sync-setup.md). Without them every endpoint returns
@@ -71,7 +85,15 @@ public class GoogleSyncController {
       + " OR coupon OR bill OR RSVP OR payment OR expires OR sale"
       + " OR \"% off\" OR order OR delivery)";
 
+  private static final List<String> CATEGORIES = List.of(
+      "school", "appointment", "bill", "coupon", "signup", "event",
+      "shopping", "other");
+  private static final DateTimeFormatter PUSH_DATE_FMT =
+      DateTimeFormatter.ofPattern("EEE MMM d");
+
   private final FamilyRepository families;
+  private final BoardItemRepository items;
+  private final PushNotificationService push;
   private final ExtractionController extraction;
   private final String clientId;
   private final String clientSecret;
@@ -83,6 +105,8 @@ public class GoogleSyncController {
 
   public GoogleSyncController(
       FamilyRepository families,
+      BoardItemRepository items,
+      PushNotificationService push,
       ExtractionController extraction,
       @Value("${GOOGLE_CLIENT_ID:}") String clientId,
       @Value("${GOOGLE_CLIENT_SECRET:}") String clientSecret,
@@ -90,6 +114,8 @@ public class GoogleSyncController {
           String redirectUri,
       @Value("${FRONTEND_URL:https://snapnudge.vercel.app}") String frontendUrl) {
     this.families = families;
+    this.items = items;
+    this.push = push;
     this.extraction = extraction;
     this.clientId = clientId;
     this.clientSecret = clientSecret;
@@ -206,33 +232,180 @@ public class GoogleSyncController {
       }
       selected = grantedOnly;
     }
-    String today = LocalDate.now().toString();
     try {
-      String accessToken = refreshAccessToken(family.googleRefreshToken);
-      List<Map<String, Object>> proposals = new ArrayList<>();
-      Map<String, Object> counts = new LinkedHashMap<>();
-      for (String source : ALL_SOURCES) {
-        if (!selected.contains(source)) continue;
-        List<String> texts = "gmail".equals(source)
-            ? gmailTexts(accessToken) : calendarTexts(accessToken);
-        int kept = 0;
-        for (String text : texts) {
-          if (addProposal(proposals, text, source, today, people)) kept++;
-        }
-        counts.put(source, Map.of(
-            "found", texts.size(), "kept", kept,
-            "skipped", texts.size() - kept));
-      }
+      SyncOutcome outcome = fetchProposals(family, selected, people, Set.of());
       log.info("Google sync family={} sources={} counts={} proposals={}",
-          familyId, selected, counts, proposals.size());
+          familyId, selected, outcome.counts(), outcome.proposals().size());
       Map<String, Object> result = new LinkedHashMap<>();
-      result.put("proposals", proposals);
-      result.put("counts", counts);
+      result.put("proposals", outcome.proposals());
+      result.put("counts", outcome.counts());
       return ResponseEntity.ok(result);
     } catch (Exception e) {
       log.warn("Google sync failed: {}", e.getMessage());
       return error(HttpStatus.SERVICE_UNAVAILABLE, "Google sync failed");
     }
+  }
+
+  private record SyncOutcome(List<Map<String, Object>> proposals,
+                             Map<String, Object> counts) {}
+
+  // Shared fetch + extract for the sync endpoint and the hourly job.
+  // knownKeys (dedupe keys already on the board, hourly job only) lets
+  // Calendar events already saved skip AI extraction entirely; Gmail
+  // still extracts, then dedupes on the extracted title+date.
+  private SyncOutcome fetchProposals(Family family, List<String> selected,
+                                     List<String> people,
+                                     Set<String> knownKeys) throws Exception {
+    String today = LocalDate.now().toString();
+    String accessToken = refreshAccessToken(family.googleRefreshToken);
+    List<Map<String, Object>> proposals = new ArrayList<>();
+    Map<String, Object> counts = new LinkedHashMap<>();
+    for (String source : ALL_SOURCES) {
+      if (!selected.contains(source)) continue;
+      List<String> texts = "gmail".equals(source)
+          ? gmailTexts(accessToken) : calendarTexts(accessToken);
+      int kept = 0;
+      for (String text : texts) {
+        if ("calendar".equals(source) && knownKeys.contains(calendarKey(text))) {
+          continue;
+        }
+        if (addProposal(proposals, text, source, today, people)) kept++;
+      }
+      counts.put(source, Map.of(
+          "found", texts.size(), "kept", kept,
+          "skipped", texts.size() - kept));
+    }
+    return new SyncOutcome(proposals, counts);
+  }
+
+  // Hourly server-side sync for every connected family, so new mail /
+  // calendar items land on the board — and push a notification — even
+  // when nobody opens the app. Same rules as the on-open auto-sync:
+  // title+valid-date items auto-save, duplicates (already on the board
+  // or repeated within this run) are skipped, dateless extractions are
+  // left for a manual Sync now confirm card. One family's failure
+  // (expired token, Google hiccup) never blocks the others. Note the
+  // free Render tier sleeps when idle; the keep-warm ping keeps this
+  // running, otherwise it catches up on the next wake.
+  @Scheduled(fixedRate = 3_600_000, initialDelay = 180_000)
+  public void scheduledSync() {
+    if (!configured()) return;
+    for (Family family : families.findByGoogleRefreshTokenIsNotNull()) {
+      if (family.googleRefreshToken == null
+          || family.googleRefreshToken.isBlank()) continue;
+      try {
+        syncFamilyServerSide(family);
+      } catch (Exception e) {
+        log.warn("Hourly Google sync failed for family {}: {}",
+            family.id, e.getMessage());
+      }
+    }
+  }
+
+  private void syncFamilyServerSide(Family family) throws Exception {
+    List<String> stored = parseSources(family.googleSources);
+    List<String> selected = stored.isEmpty() ? ALL_SOURCES : stored;
+    List<String> people = people(null, family);
+    Set<String> seen = new HashSet<>();
+    for (BoardItem item : items.findByFamilyIdOrderByDateAscTimeAsc(family.id)) {
+      seen.add(dedupeKey(item.title,
+          item.date == null ? "" : item.date.toString()));
+    }
+    SyncOutcome outcome = fetchProposals(family, selected, people, seen);
+    List<BoardItem> added = new ArrayList<>();
+    for (Map<String, Object> proposal : outcome.proposals()) {
+      BoardItem item = toBoardItem(family, proposal, people);
+      if (item == null) continue;
+      String key = dedupeKey(item.title, item.date.toString());
+      if (!seen.add(key)) continue;
+      added.add(items.save(item));
+    }
+    log.info("Hourly Google sync family={} sources={} counts={} added={}",
+        family.id, selected, outcome.counts(), added.size());
+    if (!added.isEmpty()) {
+      String title = added.size() == 1
+          ? "New on your SnapNudge board"
+          : added.size() + " new items on your SnapNudge board";
+      StringBuilder body = new StringBuilder();
+      for (BoardItem item : added) {
+        if (body.length() > 0) body.append("; ");
+        body.append(item.title).append(" — ")
+            .append(item.date.format(PUSH_DATE_FMT));
+        if (body.length() > 180) break;
+      }
+      push.sendToFamily(family.id, title, body.toString(),
+          "https://snapnudge.vercel.app/");
+    }
+  }
+
+  // Proposal -> board item, mirroring the frontend auto-save mapping.
+  // Null when title/date are missing or invalid (confirm-card material,
+  // never auto-saved).
+  private BoardItem toBoardItem(Family family, Map<String, Object> proposal,
+                                List<String> people) {
+    String title = str(proposal.get("title"));
+    LocalDate date;
+    try {
+      date = LocalDate.parse(str(proposal.get("date")));
+    } catch (Exception e) {
+      return null;
+    }
+    if (title.isBlank()) return null;
+    BoardItem item = new BoardItem();
+    item.familyId = family.id;
+    item.title = title;
+    String person = str(proposal.get("person"));
+    item.person = people.contains(person) ? person : "Everyone";
+    String category = str(proposal.get("category"));
+    item.category = CATEGORIES.contains(category) ? category : "other";
+    item.date = date;
+    item.time = parseTime(str(proposal.get("time")));
+    item.location = blankToNull(str(proposal.get("location")));
+    item.amount = blankToNull(str(proposal.get("amount")));
+    item.actionNeeded = blankToNull(str(proposal.get("actionNeeded")));
+    item.assignedTo = "Everyone";
+    item.done = false;
+    item.sourceText = blankToNull(str(proposal.get("sourceText")));
+    if (proposal.get("confidence") instanceof Number n) {
+      item.confidence = n.doubleValue();
+    }
+    return item;
+  }
+
+  // Same dedupe key as the frontend: normalized title + date.
+  private static String dedupeKey(String title, String date) {
+    String normalized = (title == null ? "" : title)
+        .toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]+", " ").trim();
+    return normalized + "|" + (date == null ? "" : date);
+  }
+
+  // Dedupe key from a raw calendar text ("Calendar event: X\nStarts:
+  // 2026-12-22T12:20:00-06:00...") so already-saved events can skip
+  // extraction. Empty when unparseable (then extraction decides).
+  private static String calendarKey(String text) {
+    if (text == null || !text.startsWith("Calendar event: ")) return "";
+    String[] lines = text.split("\n", 3);
+    if (lines.length < 2 || !lines[1].startsWith("Starts: ")) return "";
+    String start = lines[1].substring("Starts: ".length()).trim();
+    if (start.length() < 10) return "";
+    return dedupeKey(lines[0].substring("Calendar event: ".length()),
+        start.substring(0, 10));
+  }
+
+  private static LocalTime parseTime(String raw) {
+    try {
+      return raw == null || raw.isBlank() ? null : LocalTime.parse(raw.trim());
+    } catch (Exception e) {
+      return null;
+    }
+  }
+
+  private static String str(Object value) {
+    return value == null ? "" : String.valueOf(value).trim();
+  }
+
+  private static String blankToNull(String value) {
+    return value == null || value.isBlank() ? null : value;
   }
 
   // Disconnect (Settings): revoke at Google best-effort, then clear the
