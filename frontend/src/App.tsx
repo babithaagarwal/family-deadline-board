@@ -54,6 +54,8 @@ function speechRecognitionCtor(): SpeechRecognitionCtor | undefined {
   return w.SpeechRecognition ?? w.webkitSpeechRecognition;
 }
 
+const FAMILY_PHOTO_KEY = "__family__"; // board photo in the photos map
+const photoLabel = (person: string) => person === FAMILY_PHOTO_KEY ? "your family board" : person;
 const CATEGORIES: Category[] = ["school", "appointment", "bill", "coupon", "signup", "event", "shopping", "other"];
 
 // Person colors appear only as small avatar dots; everything else
@@ -286,7 +288,7 @@ function HowItWorks() {
   const steps: [string, string][] = [
     ["📸 Snap a notice", "Screenshot a school notice, invite, bill or coupon — AI reads the date for you."],
     ["Say it", `Tap Say it and speak: ${VOICE_EXAMPLES}. Events save too.`],
-    ["✉️ Sync Gmail + Calendar", "Connect once — it auto-syncs when you open the app, no button to tap. Disconnect anytime in Settings."],
+    ["✉️ Sync Gmail + Calendar", "Connect once — it syncs hourly on its own and notifies you, even when the app is closed. Disconnect anytime in Settings."],
     ["👨‍👩‍👧‍👦 Shared board", "Everything lands sorted by person, on every family phone."],
     ["🔔 Gentle nudge", "A reminder the day before and the morning of — no nagging."],
     ["🛒 Shopping", "Add what's finished at home and tap Find best price before you buy."],
@@ -362,6 +364,26 @@ const SYNC_KEY = "family-deadline-board-sync-v1";
 const FAMILY_ID_KEY = "family-deadline-board-family-id";
 const INVITE_CODE_KEY = "family-deadline-board-invite-code";
 const FAMILY_NAME_KEY = "family-deadline-board-family-name";
+
+// The original Agarwal Pariwar board was created by Babitha, but its
+// stored member order came from a migration/manual adds and put Aarushi
+// first. Display that board creator-first (Babitha, then Suresh,
+// Aarushi, Ishita, then anyone else in stored order). Other boards keep
+// the order entered at create, where the first name is the creator.
+const AGARWAL_ORDER = ["Babitha", "Suresh", "Aarushi", "Ishita"];
+function orderMembers(names: string[], familyName: string): string[] {
+  if (familyName.trim().replace(/\s+/g, " ").toLowerCase() !== "agarwal pariwar") {
+    return names;
+  }
+  const rank = (name: string) => {
+    const i = AGARWAL_ORDER.findIndex(n => n.toLowerCase() === name.trim().toLowerCase());
+    return i === -1 ? AGARWAL_ORDER.length : i;
+  };
+  return names
+    .map((name, i) => ({ name, i }))
+    .sort((a, b) => rank(a.name) - rank(b.name) || a.i - b.i)
+    .map(x => x.name);
+}
 
 function iso(offsetDays: number): string {
   const d = new Date();
@@ -599,29 +621,35 @@ async function readPhotoForExtraction(
   }
 }
 
-// Member avatar: center-crop square, downscale to 200x200 JPEG so the
-// stored data URL stays ~10-40KB.
-async function readMemberPhoto(file: File): Promise<string> {
-  const url = URL.createObjectURL(file);
-  try {
-    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-      const el = new Image();
-      el.onload = () => resolve(el);
-      el.onerror = reject;
-      el.src = url;
-    });
-    const side = Math.min(img.naturalWidth, img.naturalHeight);
-    const canvas = document.createElement("canvas");
-    canvas.width = 200; canvas.height = 200;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) throw new Error("no canvas context");
-    ctx.drawImage(img,
-      (img.naturalWidth - side) / 2, (img.naturalHeight - side) / 2,
-      side, side, 0, 0, 200, 200);
-    return canvas.toDataURL("image/jpeg", 0.82);
-  } finally {
-    URL.revokeObjectURL(url);
-  }
+// Member avatar crop: drag to position + zoom, circular preview.
+interface PhotoCrop { person: Person; url: string; width: number; height: number; zoom: number; x: number; y: number; }
+function cropPhotoToDataUrl(crop: PhotoCrop): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => {
+      const size = 240; // preview px
+      const scale = Math.max(size / crop.width, size / crop.height) * crop.zoom;
+      const canvas = document.createElement("canvas");
+      canvas.width = 200; canvas.height = 200;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) { reject(new Error("no canvas")); return; }
+      // preview offset -> source rect
+      const srcSize = size / scale;
+      const srcX = (crop.width - srcSize) / 2 - crop.x / scale;
+      const srcY = (crop.height - srcSize) / 2 - crop.y / scale;
+      ctx.drawImage(img, srcX, srcY, srcSize, srcSize, 0, 0, 200, 200);
+      resolve(canvas.toDataURL("image/jpeg", 0.82));
+    };
+    img.onerror = reject;
+    img.src = crop.url;
+  });
+}
+function clampCrop(c: PhotoCrop): PhotoCrop {
+  const size = 240;
+  const scale = Math.max(size / c.width, size / c.height) * c.zoom;
+  const maxX = Math.max(0, (c.width * scale - size) / 2);
+  const maxY = Math.max(0, (c.height * scale - size) / 2);
+  return { ...c, x: Math.min(maxX, Math.max(-maxX, c.x)), y: Math.min(maxY, Math.max(-maxY, c.y)) };
 }
 
 export default function App() {
@@ -702,7 +730,8 @@ export default function App() {
       return Array.isArray(parsed) ? parsed.filter(m => typeof m === "string") : [];
     } catch { return []; }
   });
-  const PEOPLE: Person[] = [...members, "Everyone"];
+  const orderedMembers = orderMembers(members, familyName);
+  const PEOPLE: Person[] = [...orderedMembers, "Everyone"];
   const [startName, setStartName] = useState("");
   const [startMembers, setStartMembers] = useState<string[]>(["", ""]);
   const [memberEdits, setMemberEdits] = useState<{ original: string; name: string }[]>([]);
@@ -743,6 +772,34 @@ export default function App() {
   ];
   const googleSourcesLabel = syncGmail && syncCalendar
     ? "Gmail & Calendar" : syncGmail ? "Gmail" : syncCalendar ? "Calendar" : "";
+  // Sources Google actually granted (server-reported), kept separate
+  // from the tick boxes above: ticking Gmail in Settings does not mean
+  // Gmail is connected yet. Home uses this to offer connecting the
+  // missing source when only one of Gmail/Calendar is connected.
+  // Older saved state has no connectedSources; infer it from the
+  // gmail/calendar flags saved alongside google:true.
+  const [connectedSources, setConnectedSources] = useState<GoogleSource[]>(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(SYNC_KEY) ?? "{}");
+      if (!saved.google) return [];
+      if (Array.isArray(saved.connectedSources)) {
+        return saved.connectedSources.filter(
+          (x: unknown): x is GoogleSource => x === "gmail" || x === "calendar");
+      }
+      return [
+        ...(saved.gmail !== false ? ["gmail" as const] : []),
+        ...(saved.calendar !== false ? ["calendar" as const] : []),
+      ];
+    } catch { return []; }
+  });
+  const connectedLabel = connectedSources.includes("gmail") && connectedSources.includes("calendar")
+    ? "Gmail & Calendar"
+    : connectedSources.includes("gmail") ? "Gmail"
+    : connectedSources.includes("calendar") ? "Calendar" : "";
+  const missingSource: GoogleSource | null = !googleConnected ? null
+    : connectedSources.length === 1
+      ? (connectedSources[0] === "gmail" ? "calendar" : "gmail")
+      : null;
   const [proposals, setProposals] = useState<GoogleProposal[]>([]);
   const [syncAdded, setSyncAdded] = useState<SyncAddedItem[]>([]);
   const [syncSkippedDuplicates, setSyncSkippedDuplicates] = useState(0);
@@ -767,6 +824,12 @@ export default function App() {
     } catch { return {}; }
   });
   const [photoBusy, setPhotoBusy] = useState("");
+  const [photoCrop, setPhotoCrop] = useState<PhotoCrop | null>(null);
+  const cropDragRef = useRef<{ px: number; py: number; x: number; y: number } | null>(null);
+  // Locally changed photos (person -> timestamp) win over a GET photos
+  // response that started before the change, so a refresh racing the
+  // upload can't wipe a just-added photo off the screen.
+  const photoChangedAtRef = useRef<Record<string, number>>({});
   const photoTargetRef = useRef<Person>("Everyone");
   const photoFileRef = useRef<HTMLInputElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -829,7 +892,10 @@ export default function App() {
     void getFamily(fid).then(fam => {
       if (typeof fam.googleConnected === "boolean") {
         setGoogleConnected(fam.googleConnected);
-        if (fam.googleConnected && fam.googleConnectedSources?.length) {
+        if (!fam.googleConnected) {
+          setConnectedSources([]);
+        } else if (fam.googleConnectedSources?.length) {
+          setConnectedSources(fam.googleConnectedSources);
           setSyncGmail(fam.googleConnectedSources.includes("gmail"));
           setSyncCalendar(fam.googleConnectedSources.includes("calendar"));
         }
@@ -841,11 +907,21 @@ export default function App() {
         } catch { /* cache is best-effort */ }
       }
     }).catch(() => { /* keep cached members */ });
+    const photosRequestedAt = Date.now();
     void listMemberPhotos(fid).then(photos => {
-      setMemberPhotos(photos);
-      try {
-        localStorage.setItem(`snapnudge-photos:${fid}`, JSON.stringify(photos));
-      } catch { /* cache is best-effort */ }
+      setMemberPhotos(prev => {
+        const merged = { ...photos };
+        for (const [person, at] of Object.entries(photoChangedAtRef.current)) {
+          if (at > photosRequestedAt) {
+            if (prev[person]) merged[person] = prev[person];
+            else delete merged[person];
+          }
+        }
+        try {
+          localStorage.setItem(`snapnudge-photos:${fid}`, JSON.stringify(merged));
+        } catch { /* cache is best-effort */ }
+        return merged;
+      });
     }).catch(() => { /* keep cached photos */ });
     try {
       const apiItems = await listItems(fid);
@@ -893,7 +969,7 @@ export default function App() {
     } catch { /* cache is best-effort */ }
     setInviteCode(code); setFamilyName(name); setOnline(null); setItems([]);
     setMembers(familyMembers); setFilter("All");
-    setGoogleConnected(false); setProposals([]); setSyncAdded([]); setLastSync(null);
+    setGoogleConnected(false); setConnectedSources([]); setProposals([]); setSyncAdded([]); setLastSync(null);
     setMemberPhotos({});
     setFamilyId(id); replaceScreen("board");
   }
@@ -1043,19 +1119,52 @@ export default function App() {
 
   async function onMemberPhoto(person: Person, file?: File) {
     if (!file || !familyId) return;
-    setPhotoBusy(person);
-    const previous = memberPhotos;
+    const url = URL.createObjectURL(file);
     try {
-      const photo = await readMemberPhoto(file);
-      const next = { ...memberPhotos, [person]: photo };
-      setMemberPhotos(next); // optimistic; rolled back on failure
-      await setMemberPhoto(familyId, person, photo);
-      try {
-        localStorage.setItem(`snapnudge-photos:${familyId}`, JSON.stringify(next));
-      } catch { /* cache is best-effort */ }
-      setToast(`Photo added for ${person} ✓`);
+      const dims = await new Promise<{ width: number; height: number }>((resolve, reject) => {
+        const img = new Image();
+        img.onload = () => resolve({ width: img.naturalWidth, height: img.naturalHeight });
+        img.onerror = reject;
+        img.src = url;
+      });
+      setPhotoCrop({ person, url, ...dims, zoom: 1, x: 0, y: 0 });
     } catch {
-      setMemberPhotos(previous);
+      URL.revokeObjectURL(url);
+      setToast("Couldn't open that photo — try another one");
+    }
+  }
+
+  function closePhotoCrop() {
+    if (photoCrop) URL.revokeObjectURL(photoCrop.url);
+    setPhotoCrop(null);
+  }
+
+  async function savePhotoCrop() {
+    if (!photoCrop || !familyId) return;
+    const { person } = photoCrop;
+    setPhotoBusy(person);
+    try {
+      const photo = await cropPhotoToDataUrl(photoCrop);
+      photoChangedAtRef.current[person] = Date.now();
+      setMemberPhotos(prev => {
+        const next = { ...prev, [person]: photo };
+        try { localStorage.setItem(`snapnudge-photos:${familyId}`, JSON.stringify(next)); } catch { /* best-effort */ }
+        return next;
+      });
+      closePhotoCrop();
+      await setMemberPhoto(familyId, person, photo);
+      // Verify from the server and merge, keeping the local copy if the
+      // GET somehow lags behind the PUT.
+      const serverPhotos = await listMemberPhotos(familyId).catch(() => null);
+      if (serverPhotos) {
+        setMemberPhotos(prev => {
+          const merged = { ...serverPhotos, [person]: serverPhotos[person] ?? prev[person] ?? photo };
+          try { localStorage.setItem(`snapnudge-photos:${familyId}`, JSON.stringify(merged)); } catch { /* best-effort */ }
+          return merged;
+        });
+      }
+      setToast(`Photo added for ${photoLabel(person)} ✓`);
+    } catch {
       setToast("Couldn't add that photo — try another one");
     } finally {
       setPhotoBusy("");
@@ -1068,6 +1177,7 @@ export default function App() {
     const previous = memberPhotos;
     const next = { ...memberPhotos };
     delete next[person];
+    photoChangedAtRef.current[person] = Date.now();
     setMemberPhotos(next);
     try {
       await deleteMemberPhoto(familyId, person);
@@ -1087,8 +1197,8 @@ export default function App() {
   // original name so a rename can carry items/photos over.
   useEffect(() => {
     if (screen === "menu") {
-      setMemberEdits(members.length > 0
-        ? members.map(m => ({ original: m, name: m }))
+      setMemberEdits(orderedMembers.length > 0
+        ? orderedMembers.map(m => ({ original: m, name: m }))
         : [{ original: "", name: "" }]);
       setMembersError("");
     }
@@ -1156,14 +1266,15 @@ export default function App() {
     localStorage.removeItem(FAMILY_NAME_KEY);
     setFamilyId(""); setInviteCode(""); setFamilyName("");
     setItems([]); setMemberPhotos({}); setMembers([]); setFilter("All"); setOnline(null);
-    setGoogleConnected(false); setProposals([]); setSyncAdded([]); setLastSync(null);
+    setGoogleConnected(false); setConnectedSources([]); setProposals([]); setSyncAdded([]); setLastSync(null);
     replaceScreen("board");
   }
   useEffect(() => {
     localStorage.setItem(SYNC_KEY, JSON.stringify({
       google: googleConnected, gmail: syncGmail, calendar: syncCalendar,
+      connectedSources,
     }));
-  }, [googleConnected, syncGmail, syncCalendar]);
+  }, [googleConnected, syncGmail, syncCalendar, connectedSources]);
   useEffect(() => {
     if (!toast) return;
     const t = setTimeout(() => { setToast(""); setUndoItemId(""); }, undoItemId ? 8000 : 3500);
@@ -1472,11 +1583,11 @@ export default function App() {
 
   async function handleDisconnectGoogle() {
     if (!familyId || googleDisconnectBusy) return;
-    if (!window.confirm("Disconnect Google? Auto-sync stops until you connect again. Items already on the board stay.")) return;
+    if (!window.confirm("Disconnect Google? Hourly sync and its notifications stop until you connect again. Items already on the board stay.")) return;
     setGoogleDisconnectBusy(true);
     try {
       await disconnectGoogle(familyId);
-      setGoogleConnected(false);
+      setGoogleConnected(false); setConnectedSources([]);
       setProposals([]); setSyncAdded([]); setSyncSkippedDuplicates(0);
       setGoogleSyncedOnce(false); setGoogleSyncError(""); setLastSync(null);
       localStorage.removeItem(`snapnudge-last-sync:${familyId}`);
@@ -1923,9 +2034,21 @@ export default function App() {
             {needsOwner > 0 ? ` · ${needsOwner} need${needsOwner === 1 ? "s" : ""} an owner` : ""}
           </p>
         </div>
-        <div className="header-avatars" aria-hidden="true">
-          {members.slice(0, 4).map(p => <PersonAvatar key={p} name={p} small photo={memberPhotos[p]} />)}
+        <div className="header-avatars">
+          <button type="button" className="family-photo-btn"
+            aria-label={memberPhotos[FAMILY_PHOTO_KEY] ? "Change family board photo" : "Add family board photo"}
+            onClick={() => { photoTargetRef.current = FAMILY_PHOTO_KEY; photoFileRef.current?.click(); }}>
+            {memberPhotos[FAMILY_PHOTO_KEY]
+              ? <img className="avatar family-photo" src={memberPhotos[FAMILY_PHOTO_KEY]} alt="" aria-hidden="true" />
+              : <span className="avatar family-photo-placeholder" aria-hidden="true">🏠</span>}
+          </button>
+          {orderedMembers.slice(0, 4).map(p => <PersonAvatar key={p} name={p} small photo={memberPhotos[p]} />)}
         </div>
+        <input ref={photoFileRef} type="file" accept="image/*" hidden
+          onChange={e => {
+            void onMemberPhoto(photoTargetRef.current, e.target.files?.[0]);
+            e.target.value = "";
+          }} />
       </header>
       {online === false && (
         <p className="reconnect-note" role="status">
@@ -1964,9 +2087,17 @@ export default function App() {
               {!googleConnected && (
                 <button className="add-pill wide" onClick={() => setScreen("automatic")}>✉️ Sync Gmail/Calendar</button>
               )}
+              {/* Partial connect: offer the missing source on home.
+                  Requests both scopes so the connected one is kept. */}
+              {missingSource && (
+                <button className="add-pill wide"
+                  onClick={() => { window.location.href = googleConnectUrl(familyId, ["gmail", "calendar"]); }}>
+                  ✉️ Connect {missingSource === "gmail" ? "Gmail" : "Calendar"}
+                </button>
+              )}
             </div>
             {googleConnected && (
-              <p className="note google-home-note">✓ {googleSourcesLabel || "Gmail/Calendar"} connected — auto-syncs when you open the app</p>
+              <p className="note google-home-note">✓ {connectedLabel || "Gmail/Calendar"} connected — syncs hourly and notifies you, even when the app is closed</p>
             )}
             {voiceNote && <p className="note" role="status">{voiceNote}</p>}
             <input ref={fileRef} type="file" accept="image/*" hidden onChange={e => void onPhoto(e.target.files?.[0])} />
@@ -2298,7 +2429,7 @@ export default function App() {
         <section>
           <button className="link" onClick={goBoard}>← Board</button>
           <h2>Automatic sync</h2>
-          <p className="note">Connect <strong>once</strong> — after that SnapNudge <strong>auto-syncs when you open the app</strong>, no button to tap. Pick <strong>Gmail only, Calendar only, or both</strong> — read-only, and Google only asks for what you tick. Items with a title and date <strong>auto-save to the board</strong> (duplicates skipped); anything missing a title or date waits below for Add or Dismiss on a manual Sync now. Disconnect anytime in Settings.</p>
+          <p className="note">Connect <strong>once</strong> — after that SnapNudge <strong>syncs hourly on its own and sends a notification when something new lands, even when the app is closed</strong> (it also checks when you open the app), no button to tap. Pick <strong>Gmail only, Calendar only, or both</strong> — read-only, and Google only asks for what you tick. Items with a title and date <strong>auto-save to the board</strong> (duplicates skipped); anything missing a title or date waits below for Add or Dismiss on a manual Sync now. Disconnect anytime in Settings.</p>
           <div className="connect-card">
             <div><strong>✉️ Gmail + 📅 Google Calendar</strong><p>Recent school notices, bills, coupons and RSVPs from Gmail, and upcoming calendar events, land on the board below — only from the sources you tick.</p></div>
             <label className="source-toggle">
@@ -2380,7 +2511,7 @@ export default function App() {
           ))}
           <p className="note">Privacy: read-only access, only for what you tick ({syncGmail ? "gmail.readonly" : ""}{syncGmail && syncCalendar ? " + " : ""}{syncCalendar ? "calendar.readonly" : ""}{googleSources.length === 0 ? "nothing ticked yet" : ""}). {syncGmail ? "We read the last 30 days of school, bill, coupon, order, and reminder mail " : ""}{syncGmail && syncCalendar ? "and " : ""}{syncCalendar ? "all upcoming events in the next year " : ""}only to find dates and reminders. Confident items (title + date) auto-save to the board with Undo and duplicates are skipped; mail/events themselves are not stored. To add a source later, tick it and reconnect.</p>
           <details><summary>How it works</summary>
-<p>Tick Gmail, Calendar, or both and connect once with Google. After that, opening the app auto-syncs silently (at most once every 30 minutes) and only tells you when something new was added. Sync now above is just for checking right away. Items with a title and date auto-save (duplicates skipped); anything missing a title or date waits for Add or Dismiss. To stop, disconnect in Settings.</p>
+<p>Tick Gmail, Calendar, or both and connect once with Google. After that, SnapNudge syncs hourly on the server — new items land on the board with a phone notification even when nobody opens the app — and opening the app also auto-syncs silently (at most once every 30 minutes). Sync now above is just for checking right away. Items with a title and date auto-save (duplicates skipped); anything missing a title or date waits for Add or Dismiss. To stop, disconnect in Settings.</p>
           </details>
         </section>
       )}
@@ -2403,6 +2534,26 @@ export default function App() {
             <summary>How SnapNudge works</summary>
             <HowItWorks />
           </details>
+          <h3>Family board photo</h3>
+          <article className="card static">
+            <div className="card-main"><strong>{familyName || "Family board"}</strong>
+              <span className="meta">Tap the photo to add or change it — shows in the header for everyone.</span>
+            </div>
+            <span className="member-photo-actions">
+              <button className="avatar-btn" disabled={photoBusy === FAMILY_PHOTO_KEY}
+                aria-label={memberPhotos[FAMILY_PHOTO_KEY] ? "Change family board photo" : "Add family board photo"}
+                onClick={() => { photoTargetRef.current = FAMILY_PHOTO_KEY; photoFileRef.current?.click(); }}>
+                {memberPhotos[FAMILY_PHOTO_KEY]
+                  ? <img className="avatar" src={memberPhotos[FAMILY_PHOTO_KEY]} alt="" aria-hidden="true" />
+                  : <span className="avatar family-photo-placeholder" aria-hidden="true">🏠</span>}
+                <span className="avatar-edit" aria-hidden="true">📷</span>
+              </button>
+              {memberPhotos[FAMILY_PHOTO_KEY] && (
+                <button className="link avatar-remove" disabled={photoBusy === FAMILY_PHOTO_KEY}
+                  onClick={() => void removeMemberPhoto(FAMILY_PHOTO_KEY)}>Remove</button>
+              )}
+            </span>
+          </article>
           <h3>Board members</h3>
           <p className="note">Add, rename or remove family members, then Save. Tap a photo or initial to add or change their photo.</p>
           {memberEdits.map((edit, i) => (
@@ -2431,11 +2582,6 @@ export default function App() {
             onClick={() => void handleSaveMembers()}>
             {membersBusy ? "Saving…" : "Save family members"}
           </button>
-          <input ref={photoFileRef} type="file" accept="image/*" hidden
-            onChange={e => {
-              void onMemberPhoto(photoTargetRef.current, e.target.files?.[0]);
-              e.target.value = "";
-            }} />
           {PEOPLE.map(p => (
             <article key={p} className="card static">
               <div className="card-main"><strong>{p}</strong>
@@ -2522,8 +2668,8 @@ export default function App() {
               <p className="error" role="alert">Pick at least one — Gmail, Calendar, or both.</p>
             )}
             <p className="note">{googleConnected
-              ? "✓ Google is connected (read-only) and auto-syncs when you open the app. If you tick a new source, reconnect once to allow it."
-              : "Google is not connected yet. Connect once and it auto-syncs when you open the app."}</p>
+              ? "✓ Google is connected (read-only) and syncs hourly on its own, notifying you when something new lands — even when the app is closed. If you tick a new source, reconnect once to allow it."
+              : "Google is not connected yet. Connect once and it syncs hourly on its own, even when the app is closed."}</p>
             {lastSync && (
               <p className="note" role="status">
                 Last sync {new Date(lastSync.at).toLocaleString([], {
@@ -2569,6 +2715,49 @@ export default function App() {
 
           <HelpSuggestionsCard onSent={setToast} />
         </section>
+      )}
+      {photoCrop && (
+        <div className="crop-overlay" role="dialog" aria-modal="true" aria-label={`Crop photo for ${photoLabel(photoCrop.person)}`}>
+          <div className="crop-card">
+            <h3>Photo for {photoLabel(photoCrop.person)}</h3>
+            <p className="note">Drag the photo to position it, zoom to fit the circle.</p>
+            <div className="crop-circle"
+              onPointerDown={e => {
+                (e.target as HTMLElement).setPointerCapture(e.pointerId);
+                cropDragRef.current = { px: e.clientX, py: e.clientY, x: photoCrop.x, y: photoCrop.y };
+              }}
+              onPointerMove={e => {
+                const drag = cropDragRef.current;
+                if (!drag) return;
+                setPhotoCrop(prev => prev ? clampCrop({
+                  ...prev, x: drag.x + e.clientX - drag.px, y: drag.y + e.clientY - drag.py,
+                }) : prev);
+              }}
+              onPointerUp={() => { cropDragRef.current = null; }}
+              onPointerCancel={() => { cropDragRef.current = null; }}>
+              <img src={photoCrop.url} alt="" draggable={false}
+                style={{
+                  width: photoCrop.width * Math.max(240 / photoCrop.width, 240 / photoCrop.height) * photoCrop.zoom,
+                  height: photoCrop.height * Math.max(240 / photoCrop.width, 240 / photoCrop.height) * photoCrop.zoom,
+                  transform: `translate(calc(-50% + ${photoCrop.x}px), calc(-50% + ${photoCrop.y}px))`,
+                }} />
+            </div>
+            <label className="crop-zoom">Zoom
+              <input type="range" min={1} max={3} step={0.01} value={photoCrop.zoom}
+                aria-label="Zoom photo"
+                onChange={e => setPhotoCrop(prev => prev
+                  ? clampCrop({ ...prev, zoom: Number(e.target.value) }) : prev)} />
+            </label>
+            <div className="row">
+              <button className="wide" disabled={photoBusy === photoCrop.person}
+                onClick={closePhotoCrop}>Cancel</button>
+              <button className="primary wide" disabled={photoBusy === photoCrop.person}
+                onClick={() => void savePhotoCrop()}>
+                {photoBusy === photoCrop.person ? "Saving…" : "Save photo"}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
       <nav className="bottom-nav" aria-label="Main">
         <button className={screen === "board" || screen === "item" ? "nav-btn active" : "nav-btn"}

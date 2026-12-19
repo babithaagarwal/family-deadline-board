@@ -379,3 +379,24 @@ button.shop-remind-toggle { width: 100%; min-height: 38px; padding: 7px 2px; bor
 .shop-card input { min-height: 36px; }
 
 .google-home-note { margin: 8px 2px 0; text-align: center; }
+
+/* Photo crop screen */
+.crop-overlay { position: fixed; inset: 0; z-index: 60; background: rgba(20,30,40,.55);
+  display: grid; place-items: center; padding: 16px; }
+.crop-card { background: #fff; border-radius: 16px; padding: 16px; width: 100%;
+  max-width: 340px; display: flex; flex-direction: column; align-items: center; gap: 10px; }
+.crop-card h3, .crop-card .note { margin: 0; text-align: center; }
+.crop-circle { position: relative; width: 240px; height: 240px; border-radius: 50%;
+  overflow: hidden; touch-action: none; cursor: grab; background: #e8edf0; flex: none; }
+.crop-circle:active { cursor: grabbing; }
+.crop-circle img { position: absolute; left: 50%; top: 50%; max-width: none;
+  pointer-events: none; user-select: none; -webkit-user-drag: none; }
+.crop-zoom { display: flex; align-items: center; gap: 10px; width: 100%; font-size: 14px; }
+.crop-zoom input { flex: 1; }
+.crop-card .row { width: 100%; }
+
+button.family-photo-btn { border: 0; background: transparent; padding: 0; min-height: 0;
+  border-radius: 50%; cursor: pointer; flex: none; }
+.header-avatars .avatar.family-photo, .header-avatars .avatar.family-photo-placeholder {
+  width: 30px; height: 30px; margin-left: 0; margin-right: 4px; }
+.avatar.family-photo-placeholder { display: grid; place-items: center; background: #e8f2f5; font-size: 15px; }
