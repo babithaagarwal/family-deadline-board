@@ -196,7 +196,7 @@ export interface GoogleProposal extends ExtractionDraft {
 
 // Per-source tallies from one sync: messages/events read, proposals
 // kept (near/future dates), and the rest skipped server-side.
-export interface GoogleSourceCounts { found: number; kept: number; skipped: number; }
+export interface GoogleSourceCounts { found: number; kept: number; skipped: number; reasons?: Record<string, number>; }
 export interface GoogleSyncResult {
   proposals: GoogleProposal[];
   counts: Partial<Record<GoogleSource, GoogleSourceCounts>>;
