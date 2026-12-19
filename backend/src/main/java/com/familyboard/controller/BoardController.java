@@ -32,6 +32,7 @@ public class BoardController {
     fam.recoveryEmail = normalizeEmail(fam.recoveryEmail);
     fam.googleRefreshToken = null;
     fam.googleSources = null;
+    fam.membersRestored = Boolean.TRUE; // members asked at create; no repair
     fam.applyMembers(members);
     return ResponseEntity.ok(families.save(fam));
   }
@@ -104,6 +105,7 @@ public class BoardController {
         }
       }
     }
+    fam.membersRestored = Boolean.TRUE; // explicit Menu edit always sticks
     fam.applyMembers(next);
     return ResponseEntity.ok(families.save(fam));
   }
@@ -139,10 +141,32 @@ public class BoardController {
   // Populate fam.members for the response. Boards created before members
   // were stored (membersJson null) migrate once: names are derived from
   // their existing items (person/assignedTo) and member photos, then
-  // persisted — so an existing board keeps exactly its current names,
-  // and a brand-new/empty legacy board simply has none until added in
-  // Menu. New families always set members at create.
+  // persisted — and a brand-new/empty legacy board simply has none until
+  // added in Menu. New families always set members at create.
+  // Exception: the original "Agarwal Pariwar" board predates stored
+  // members and its items only named Aarushi, so derivation lost
+  // Babitha/Suresh/Ishita. Restore its four members once (extras kept
+  // after them); membersRestored then makes later Menu edits stick.
   private Family withMembers(Family fam){
+    boolean agarwalPariwar = fam.name != null
+        && fam.name.trim().replaceAll("\\s+", " ")
+            .equalsIgnoreCase("Agarwal Pariwar");
+    if (agarwalPariwar && !Boolean.TRUE.equals(fam.membersRestored)) {
+      LinkedHashSet<String> restored = new LinkedHashSet<>(LEGACY_ORDER);
+      for (String name : fam.storedMembers()) addName(restored, name);
+      if (fam.membersJson == null) {
+        for (BoardItem item : items.findByFamilyIdOrderByDateAscTimeAsc(fam.id)) {
+          addName(restored, item.person);
+          if (item.assignedTo != null)
+            for (String name : item.assignedTo.split(",")) addName(restored, name);
+        }
+        for (MemberPhoto photo : photos.findByFamilyId(fam.id))
+          addName(restored, photo.person);
+      }
+      fam.membersRestored = Boolean.TRUE;
+      fam.applyMembers(new ArrayList<>(restored));
+      return families.save(fam);
+    }
     if (fam.membersJson != null) {
       fam.members = fam.storedMembers();
       return fam;
@@ -157,13 +181,17 @@ public class BoardController {
     List<String> derived = new ArrayList<>();
     for (String legacy : LEGACY_ORDER) if (seen.remove(legacy)) derived.add(legacy);
     derived.addAll(seen);
+    fam.membersRestored = Boolean.TRUE;
     fam.applyMembers(derived);
     return families.save(fam);
   }
   private static void addName(Set<String> seen, String name){
     if (name == null) return;
     String trimmed = name.trim();
-    if (!trimmed.isBlank() && !trimmed.equalsIgnoreCase("Everyone")) seen.add(trimmed);
+    if (trimmed.isBlank() || trimmed.equalsIgnoreCase("Everyone")) return;
+    for (String existing : seen)
+      if (existing.equalsIgnoreCase(trimmed)) return;
+    seen.add(trimmed);
   }
   // Trim, cap length/count, drop blanks + "Everyone" (reserved), dedupe
   // case-insensitively keeping first spelling.
@@ -188,9 +216,7 @@ public class BoardController {
       @PathVariable UUID familyId, @RequestBody Map<String,String> body){
     Family fam = families.findById(familyId).orElseThrow();
     fam.recoveryEmail = normalizeEmail(body.get("email"));
-    fam = families.save(fam);
-    fam.members = fam.storedMembers();
-    return fam;
+    return withMembers(families.save(fam));
   }
   @GetMapping("/families/{familyId}/items") public List<BoardItem> list(@PathVariable UUID familyId){
     return items.findByFamilyIdOrderByDateAscTimeAsc(familyId);
