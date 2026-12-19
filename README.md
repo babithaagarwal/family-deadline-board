@@ -56,7 +56,7 @@ whole family by default, school-first, and simple enough to open for
   (throttled to once per 30 minutes, toast only when something new
   lands; the home Sync button hides once connected). Sync now is the
   manual check; both auto-save dates and reminders from the ticked sources
-  (Gmail: last 30 days, max 25;
+  (Gmail: last 30 days, max 50, wide query — school/ParentSquare/deadline/due/appointment/coupon/bill/RSVP/payment/expires/sale/% off/order/delivery; only near/future-dated extractions kept, per-source found/kept/skipped logged server-side and last-sync added/skipped shown in Settings;
   Calendar: all upcoming events in the next 365 days, paginated) that
   have a title + valid date (duplicates already on the board skipped,
   "Added ✓" list with Undo per item); items missing a title or date
