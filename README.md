@@ -45,12 +45,14 @@ whole family by default, school-first, and simple enough to open for
 - Auto-save for confident extractions (≥0.85, title+date) with Undo;
   confirm-before-save with source text for everything else
 - Item detail: assign to one or more members (checkbox chips; Everyone = whole family), mark done, delete
-- Menu (☰): How it works, Shopping, Connect Gmail/Calendar, Board
-  members (creator first in chips/header/Menu; Add member,
-  rename/remove, tap a photo/initial to add or change their photo),
-  family code share with copy button
-- Settings (⚙️): phone notifications, recovery email, Gmail/Calendar
-  sync choices + Disconnect Google, switch family board
+- Menu (☰, family only, collapsible sections): How it works, family
+  board photo, Board members & photos (creator first in chips/Menu;
+  Add member, rename/remove, tap a photo/initial to add or change
+  their photo), family code share with copy button. No Shopping or
+  Sync rows here — those live in the bottom nav / Settings.
+- Settings (⚙️, collapsible sections): phone notifications,
+  Gmail/Calendar sync choices + Disconnect Google, recovery email,
+  Comments or suggestions, log out / switch family board
 - Automatic sync screen: Gmail-only, Calendar-only, or both (toggles,
   both on by default; connect requests only the ticked read-only
   scopes); connect once and the server syncs hourly on its own —
@@ -163,6 +165,11 @@ The frontend talks to the live API by default; override with
 
 ## Privacy
 
+- Plain-language Privacy & Terms are in the app: linked on the start
+  screen and under Settings → Privacy & Terms (what is stored,
+  read-only Gmail/Calendar, AI extraction, no ads/selling data,
+  deleting data, best-effort reminders, contact via
+  Settings → Comments or suggestions).
 - Kids: first names/nicknames only, no birthdates in v1.
 - No ads, no selling data.
 - Source images are sent to Google Gemini only to extract the date and reminder;
