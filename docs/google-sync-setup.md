@@ -73,9 +73,11 @@ Save Changes — Render redeploys automatically.
 2. Tap **Connect Gmail & Calendar** → approve the read-only consent as a
    test user. You return to the app with "Google connected ✓".
 3. Tap **Sync now**. Items come from the last 30 days of
-   date-and-reminder Gmail (school/deadline/due/appointment/coupon/bill/RSVP,
-   max 25) and all upcoming Calendar events in the next 365 days
-   (paginated, safety cap 1000).
+   date-and-reminder Gmail (school/ParentSquare/deadline/due/appointment/
+   coupon/bill/RSVP/payment/expires/sale/% off/order/delivery, max 50;
+   only near/future-dated extractions are kept) and all upcoming
+   Calendar events in the next 365 days (paginated, safety cap 1000).
+   Settings shows the last sync result (Gmail/Calendar added/skipped).
 4. Items with a title + date auto-save with Undo (duplicates already on
    the board skipped). Anything missing a title or date waits as an
    **Add**/**Dismiss** confirm card.
@@ -90,8 +92,10 @@ Save Changes — Render redeploys automatically.
   stored refresh token and granted sources.
 - `POST /api/families/{id}/google/sync` refreshes an access token,
   reads Gmail/Calendar, runs each item through the same Gemini
-  extraction as photo/paste, and returns
-  `[{...extraction, source: "gmail"|"calendar"}]` unsaved.
+  extraction as photo/paste, drops past-dated extractions, logs
+  per-source found/kept/skipped counts, and returns
+  `{proposals: [{...extraction, source: "gmail"|"calendar"}], counts}`
+  unsaved.
 - Mail and events are read only to find dates and reminders and are not stored.
 - Connect is one-time: after consent the app auto-syncs silently on
   open (throttled to once per 30 minutes, toast only when something
