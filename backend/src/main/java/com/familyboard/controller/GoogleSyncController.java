@@ -46,9 +46,10 @@ import java.util.UUID;
 // refresh token is stored on the Family (never returned in API JSON).
 // POST /api/families/{id}/google/sync reads recent date-and-reminder Gmail
 // messages and upcoming Calendar events, runs each through the same
-// Gemini extraction as photo/paste, and returns PROPOSED items. Nothing
-// is saved here; the frontend shows Add/Dismiss per proposal and only an
-// explicit Add creates a board item.
+// Gemini extraction as photo/paste, and returns PROPOSED items plus
+// per-source found/kept/skipped counts (also logged server-side).
+// Nothing is saved here; the frontend auto-saves title+date items and
+// shows Add/Dismiss for the rest.
 //
 // Requires GOOGLE_CLIENT_ID + GOOGLE_CLIENT_SECRET (see
 // docs/google-sync-setup.md). Without them every endpoint returns
@@ -62,8 +63,13 @@ public class GoogleSyncController {
   private static final String CALENDAR_SCOPE =
       "https://www.googleapis.com/auth/calendar.readonly";
   private static final List<String> ALL_SOURCES = List.of("gmail", "calendar");
+  // Wide net: school notices (incl. ParentSquare), money, coupons/sales,
+  // orders/deliveries. Extraction + the near/future-date filter below
+  // keep only what belongs on the board.
   private static final String GMAIL_QUERY =
-      "newer_than:30d (school OR deadline OR due OR appointment OR coupon OR bill OR RSVP)";
+      "newer_than:30d (school OR ParentSquare OR deadline OR due OR appointment"
+      + " OR coupon OR bill OR RSVP OR payment OR expires OR sale"
+      + " OR \"% off\" OR order OR delivery)";
 
   private final FamilyRepository families;
   private final ExtractionController extraction;
@@ -204,17 +210,25 @@ public class GoogleSyncController {
     try {
       String accessToken = refreshAccessToken(family.googleRefreshToken);
       List<Map<String, Object>> proposals = new ArrayList<>();
-      if (selected.contains("gmail")) {
-        for (String text : gmailTexts(accessToken)) {
-          addProposal(proposals, text, "gmail", today, people);
+      Map<String, Object> counts = new LinkedHashMap<>();
+      for (String source : ALL_SOURCES) {
+        if (!selected.contains(source)) continue;
+        List<String> texts = "gmail".equals(source)
+            ? gmailTexts(accessToken) : calendarTexts(accessToken);
+        int kept = 0;
+        for (String text : texts) {
+          if (addProposal(proposals, text, source, today, people)) kept++;
         }
+        counts.put(source, Map.of(
+            "found", texts.size(), "kept", kept,
+            "skipped", texts.size() - kept));
       }
-      if (selected.contains("calendar")) {
-        for (String text : calendarTexts(accessToken)) {
-          addProposal(proposals, text, "calendar", today, people);
-        }
-      }
-      return ResponseEntity.ok(proposals);
+      log.info("Google sync family={} sources={} counts={} proposals={}",
+          familyId, selected, counts, proposals.size());
+      Map<String, Object> result = new LinkedHashMap<>();
+      result.put("proposals", proposals);
+      result.put("counts", counts);
+      return ResponseEntity.ok(result);
     } catch (Exception e) {
       log.warn("Google sync failed: {}", e.getMessage());
       return error(HttpStatus.SERVICE_UNAVAILABLE, "Google sync failed");
@@ -247,14 +261,35 @@ public class GoogleSyncController {
     return ResponseEntity.ok(Map.of("connected", false));
   }
 
-  private void addProposal(List<Map<String, Object>> proposals, String text,
-                           String source, String today, List<String> people) {
-    if (text == null || text.isBlank()) return;
+  // Returns true when the item was kept as a proposal. Extractions
+  // dated in the past (beyond a 1-day grace) or over a year out are
+  // dropped — a wide Gmail net pulls in plenty of old mail whose dates
+  // have already passed, and those never belong on the board. Dateless
+  // extractions are kept so a manual Sync now can show them as
+  // Add/Dismiss confirm cards.
+  private boolean addProposal(List<Map<String, Object>> proposals, String text,
+                              String source, String today, List<String> people) {
+    if (text == null || text.isBlank()) return false;
     Map<String, Object> draft = extraction.extractTextDraft(text, today, people);
-    if (draft == null) return;
+    if (draft == null) return false;
+    if (!nearOrFutureDate(draft.get("date"), today)) return false;
     Map<String, Object> proposal = new LinkedHashMap<>(draft);
     proposal.put("source", source);
     proposals.add(proposal);
+    return true;
+  }
+
+  private static boolean nearOrFutureDate(Object rawDate, String today) {
+    String date = rawDate == null ? "" : String.valueOf(rawDate).trim();
+    if (date.isBlank()) return true;
+    try {
+      LocalDate parsed = LocalDate.parse(date);
+      LocalDate now = LocalDate.parse(today);
+      return !parsed.isBefore(now.minusDays(1))
+          && !parsed.isAfter(now.plusDays(366));
+    } catch (Exception e) {
+      return true; // unparseable: frontend confirm card decides
+    }
   }
 
   private String refreshAccessToken(String refreshToken) throws Exception {
@@ -272,7 +307,7 @@ public class GoogleSyncController {
 
   private List<String> gmailTexts(String accessToken) throws Exception {
     String listUrl = "https://gmail.googleapis.com/gmail/v1/users/me/messages"
-        + "?maxResults=25&q=" + enc(GMAIL_QUERY);
+        + "?maxResults=50&q=" + enc(GMAIL_QUERY);
     JsonNode list = getJson(listUrl, accessToken);
     List<String> texts = new ArrayList<>();
     for (JsonNode msg : list.path("messages")) {
