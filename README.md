@@ -25,10 +25,16 @@ whole family by default, school-first, and simple enough to open for
 4. AI reads with a title and date (confidence ≥ 0.5 — invites
    especially) auto-save straight to the board with an Undo toast.
    Anything less certain goes to a confirm screen with source text and
-   editable fields, and saves only when you tap Save.
+   editable fields, and saves only when you tap Save. Event names are
+   kept exactly as printed (never shortened to "Event"/"Bhajan"), and
+   a deterministic backstop recovers the exact title, hosts, and named
+   person from the source lines if the model drops them.
 5. Invites/events naming no family member belong to **Everyone** (never
-   guessed onto a child) and use the `event` category.
-6. Assign an owner. Reminders default to day-before + morning-of.
+   guessed onto a child) and use the `event` category. Hosts
+   ("Invited by …") are stored and shown separately from the person;
+   an event named for a member (e.g. "Aarushi's Birthday Party")
+   belongs to and is assigned to that member.
+6. Assign an owner. Reminders default to day-before + 30 minutes before (morning-of when no time is set).
 
 > Keep your family code safe: in v1 the code is the login. Add a recovery
 > email when creating the board and a forgotten code can be emailed back
@@ -44,8 +50,11 @@ whole family by default, school-first, and simple enough to open for
   extracted in turn, title+date reads auto-save, unsure ones queue
   to confirm one by one) with AI extraction (Gemini) + preview,
   paste-text AI extraction, manual add; heuristic/manual fallback if AI is down
-- Auto-save for extractions with title+date (≥0.5 confidence) with Undo;
+- Auto-save for extractions with title+date (≥0.5 confidence, or a
+  clear event with time/place/hosts at ≥0.35) with Undo;
   confirm-before-save with source text for everything else
+- To buy preview above the member names, collapsed by default; only
+  its expand arrow opens/collapses it (Shopping › opens the list)
 - Item detail: assign to one or more members (checkbox chips; Everyone = whole family), mark done, delete
 - Menu (☰, family only, collapsible sections): How it works, family
   board photo, Board members & photos (creator first in chips/Menu;
@@ -81,7 +90,7 @@ whole family by default, school-first, and simple enough to open for
   Undo). "Remind me to check" lets you pick multiple days + a time and
   creates one "Check what's finished at home" item per selected day
   (no duplicates) so the existing
-  day-before + morning-of email/push reminders nudge the household.
+  day-before + 30-minutes-before email/push reminders nudge the household.
   Rows are simple (left checkbox only selects, ✓ tick beside 🗑 marks
   bought; name/qty, buyer small); the board home shows a compact
   "To buy" preview (top 3 + count, tap opens Shopping) and always
@@ -107,7 +116,7 @@ whole family by default, school-first, and simple enough to open for
   where recognition is spotty) get a plain explanation and photo/paste
   still works
 - Phone notifications (web push/VAPID): Settings → Enable phone
-  notifications; pop-ups day before + morning of alongside email.
+  notifications; pop-ups day before + 30 minutes before alongside email (morning of when no time is set).
   iPhone needs Add to Home Screen first (see
   `docs/push-notifications-setup.md`; VAPID keys auto-generated and
   persisted by the backend, env vars optional overrides)
@@ -209,8 +218,8 @@ The frontend talks to the live API by default; override with
 - [x] Real AI photo extraction (Google Gemini `gemini-2.5-flash`, server-side; backend needs `GEMINI_API_KEY`. Photo + pasted text, auto-save when confident with Undo, confirm otherwise, manual fallback if AI is unavailable)
 - [x] Email recovery for forgotten family codes (code emailed via Resend; backend needs `RESEND_API_KEY`, optional `MAIL_FROM` with a verified sender domain). Email login still planned.
 - [x] Live Gmail + Google Calendar sync (read-only OAuth, connect once then hourly server-side sync with push notification on new items (works with the app closed) + silent auto-sync on app open throttled to 30 minutes, auto-save title+date items with duplicate skipping (Undo on manual/on-open sync), Add/Dismiss confirm for the rest, Disconnect in Settings; backend needs `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET`, setup in `docs/google-sync-setup.md`)
-- [x] Email reminders (day before + morning of, emailed via Resend to the family recovery address; hourly scheduled job, each reminder sent once)
-- [x] Push reminders (web push/VAPID + service worker, day before + morning of alongside email; VAPID keypair auto-generated once and persisted in DB, env vars optional overrides; see `docs/push-notifications-setup.md`. iPhone: Add to Home Screen first)
+- [x] Email reminders (day before + 30 minutes before a timed item, morning of when no time is set; emailed via Resend to the family recovery address; checked every minute, each reminder sent once)
+- [x] Push reminders (web push/VAPID + service worker, day before + 30 minutes before alongside email; VAPID keypair auto-generated once and persisted in DB, env vars optional overrides; see `docs/push-notifications-setup.md`. iPhone: Add to Home Screen first)
 - [ ] Verify custom sending domain so recovery emails reach all families
       (step-by-step: `docs/domain-email-setup.md`; do after thorough testing)
 - [ ] Beta with 10 families; watch week-2 second-notice rate
