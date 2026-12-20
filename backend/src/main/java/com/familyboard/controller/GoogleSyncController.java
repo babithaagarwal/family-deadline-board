@@ -515,7 +515,9 @@ public class GoogleSyncController {
     item.location = blankToNull(str(proposal.get("location")));
     item.amount = blankToNull(str(proposal.get("amount")));
     item.actionNeeded = blankToNull(str(proposal.get("actionNeeded")));
-    item.assignedTo = "Everyone";
+    item.hosts = blankToNull(str(proposal.get("hosts")));
+    // A named person's event assigns to them, not Everyone.
+    item.assignedTo = item.person;
     item.done = false;
     item.sourceText = blankToNull(str(proposal.get("sourceText")));
     item.source = blankToNull(str(proposal.get("source")));
@@ -638,19 +640,48 @@ public class GoogleSyncController {
         ? lines[2].substring("Location: ".length()).trim() : "";
     String description = lines.length > 3 ? lines[3].trim() : "";
     if (title.isBlank() || start.length() < 10) return null;
+    String hosts = "";
+    java.util.regex.Matcher hostMatcher = java.util.regex.Pattern.compile(
+        "(?i)\\b(?:invited by|hosted by|organized by|organised by|"
+            + "presented by|hosts?)\\s*[:\\-]?\\s*([^\\n|.;]+)")
+        .matcher(description);
+    if (hostMatcher.find()) {
+      hosts = hostMatcher.group(1).trim()
+          .replaceAll("(?i)\\s+(on|at|venue|date|time|rsvp|please)\\b.*$", "")
+          .replaceAll("[,.;:]+$", "").trim();
+    }
+    // Title subject first; hosts alone never become the person.
     String person = "Everyone";
-    String haystack = (title + " " + description).toLowerCase(Locale.ROOT);
+    String titleLower = title.toLowerCase(Locale.ROOT);
+    String descLower = description.toLowerCase(Locale.ROOT);
+    if (!hosts.isBlank()) {
+      descLower = descLower.replace(hosts.toLowerCase(Locale.ROOT), " ");
+    }
     for (String name : people) {
       if (name != null && !name.isBlank()
           && !"Everyone".equalsIgnoreCase(name)
-          && haystack.contains(name.toLowerCase(Locale.ROOT))) {
+          && titleLower.contains(name.toLowerCase(Locale.ROOT))) {
         person = name;
         break;
       }
     }
+    if ("Everyone".equals(person)) {
+      String found = null;
+      int mentions = 0;
+      for (String name : people) {
+        if (name != null && !name.isBlank()
+            && !"Everyone".equalsIgnoreCase(name)
+            && descLower.contains(name.toLowerCase(Locale.ROOT))) {
+          found = name;
+          mentions++;
+        }
+      }
+      if (mentions == 1) person = found;
+    }
     Map<String, Object> draft = new LinkedHashMap<>();
     draft.put("title", title);
     draft.put("person", person);
+    draft.put("hosts", hosts);
     draft.put("category", "event");
     draft.put("date", start.substring(0, 10));
     draft.put("time", start.length() >= 16 && start.charAt(10) == 'T'
@@ -658,7 +689,8 @@ public class GoogleSyncController {
     draft.put("location", location);
     draft.put("amount", "");
     draft.put("actionNeeded", "");
-    draft.put("sourceText", "Calendar event: " + title);
+    draft.put("sourceText", "Calendar event: " + title
+        + (hosts.isBlank() ? "" : " | Hosted by " + hosts));
     draft.put("confidence", 0.9);
     return draft;
   }
@@ -686,7 +718,8 @@ public class GoogleSyncController {
     String title = str(draft.get("title"));
     String category = str(draft.get("category")).toLowerCase(Locale.ROOT);
     String action = str(draft.get("actionNeeded"));
-    String original = title + " " + action + " " + str(draft.get("sourceText"))
+    String original = title + " " + action + " " + str(draft.get("hosts"))
+        + " " + str(draft.get("sourceText"))
         + " " + str(draft.get("location")) + " " + str(draft.get("amount"));
     String all = original.toLowerCase(Locale.ROOT);
     if (title.isBlank()) return false;
