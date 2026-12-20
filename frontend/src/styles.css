@@ -477,3 +477,7 @@ label.routine-reminder-toggle input{width:auto;min-height:0;padding:0}
 .routine-note{margin:0}
 
 .tobuy-head-actions{display:inline-flex;align-items:center;gap:6px}.tobuy-arrow{background:none;border:0;font-size:16px;line-height:1;padding:6px 8px;cursor:pointer;color:#1f2933}
+
+/* Event location: tap opens Google Maps */
+.location-link{color:#14708c;font-weight:600;text-decoration:none;overflow-wrap:anywhere}
+.location-link:active{text-decoration:underline}
