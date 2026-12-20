@@ -8,13 +8,17 @@ import org.springframework.stereotype.Service;
 import java.time.*;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
 
-// Hourly reminders: day-before and morning-of, each sent once.
-// Email goes to the family's recovery address via Resend, and web
-// push goes to every subscribed phone/browser on the board (VAPID,
-// auto-generated + persisted when env vars are unset). An item is only
-// marked sent after at least one channel accepts, so failures retry
-// next hour.
+// Reminders, checked every minute so the last one lands on time:
+// the day before, then 30 minutes before a timed item starts.
+// Items with no time get the morning-of reminder instead (there is
+// no start to count back from). Each reminder is sent once. Email
+// goes to the family's recovery address via Resend, and web push
+// goes to every subscribed phone/browser on the board (VAPID,
+// auto-generated + persisted when env vars are unset). An item is
+// only marked sent after at least one channel accepts; failures
+// retry (throttled to every 5 minutes) until the moment passes.
 @Service
 public class ReminderService {
   private static final Logger log = LoggerFactory.getLogger(ReminderService.class);
@@ -27,6 +31,9 @@ public class ReminderService {
   private final RecoveryMailService mail;
   private final PushNotificationService push;
   private final ZoneId zone;
+  // Last failed attempt per item+reminder, so the every-minute check
+  // does not hammer mail/push when no channel can accept.
+  private final Map<String, Instant> lastAttempt = new ConcurrentHashMap<>();
 
   public ReminderService(BoardItemRepository items, RoutineRepository routines,
       FamilyRepository families,
@@ -43,22 +50,46 @@ public class ReminderService {
     this.zone = z;
   }
 
-  @Scheduled(fixedRate = 3_600_000, initialDelay = 60_000)
+  @Scheduled(fixedRate = 60_000, initialDelay = 30_000)
   public void sendDueReminders() {
-    LocalDate today = LocalDate.now(zone);
+    LocalDateTime now = LocalDateTime.now(zone);
+    LocalDate today = now.toLocalDate();
     LocalDate tomorrow = today.plusDays(1);
-    int hour = LocalTime.now(zone).getHour();
     Map<UUID, Optional<Family>> familyCache = new HashMap<>();
     for (BoardItem item : items.findByDoneFalseAndDateBetween(today, tomorrow)) {
       boolean dueTomorrow = tomorrow.equals(item.date);
       boolean dueToday = today.equals(item.date);
-      if (dueTomorrow && !Boolean.TRUE.equals(item.reminderDayBeforeSent)) {
-        if (send(item, familyCache, "Tomorrow")) {
+      // 30 minutes before a timed item (also covers an item added
+      // inside that window: it goes out right away, labelled with
+      // the minutes actually left). This replaces morning-of for
+      // timed items, so they get exactly two reminders.
+      if (thirtyMinutesBeforeDue(now, item)
+          && !Boolean.TRUE.equals(item.reminderThirtyMinutesBeforeSent)) {
+        if (attempt(item, "thirty", () -> send(item, familyCache,
+            thirtyMinutesLabel(now, item)))) {
+          item.reminderThirtyMinutesBeforeSent = Boolean.TRUE;
+          // An after-midnight start can make day-before and
+          // 30-minutes-before due together; the 30-minute one
+          // supersedes it instead of double-notifying.
+          if (dueTomorrow) item.reminderDayBeforeSent = Boolean.TRUE;
+          items.save(item);
+        }
+        continue;
+      }
+      // Day-before waits for 7am so a long-planned item does not
+      // buzz phones at midnight; items added later that day still
+      // remind right away.
+      if (dueTomorrow && now.getHour() >= 7
+          && !Boolean.TRUE.equals(item.reminderDayBeforeSent)) {
+        if (attempt(item, "day-before", () -> send(item, familyCache, "Tomorrow"))) {
           item.reminderDayBeforeSent = Boolean.TRUE;
           items.save(item);
         }
-      } else if (dueToday && !Boolean.TRUE.equals(item.reminderMorningSent) && hour >= 7) {
-        if (send(item, familyCache, "Today")) {
+      } else if (dueToday && item.time == null
+          && !Boolean.TRUE.equals(item.reminderMorningSent)
+          && now.getHour() >= 7) {
+        // No start time to count back from: morning-of instead.
+        if (attempt(item, "morning", () -> send(item, familyCache, "Today"))) {
           item.reminderMorningSent = Boolean.TRUE;
           items.save(item);
         }
@@ -66,11 +97,42 @@ public class ReminderService {
     }
   }
 
+  // True from 30 minutes before the start until the start itself.
+  static boolean thirtyMinutesBeforeDue(LocalDateTime now, BoardItem item) {
+    if (item == null || item.date == null || item.time == null) return false;
+    LocalDateTime start = LocalDateTime.of(item.date, item.time);
+    return !now.isBefore(start.minusMinutes(30)) && now.isBefore(start);
+  }
+
+  static String thirtyMinutesLabel(LocalDateTime now, BoardItem item) {
+    long seconds = Duration.between(now,
+        LocalDateTime.of(item.date, item.time)).getSeconds();
+    long minutes = Math.max(1, Math.min(30, (seconds + 59) / 60));
+    return "In " + minutes + (minutes == 1 ? " minute" : " minutes");
+  }
+
+  // Run a send at most once per 5 minutes per item+reminder while it
+  // keeps failing; a success clears the throttle.
+  private boolean attempt(BoardItem item, String kind,
+      java.util.function.BooleanSupplier send) {
+    String key = item.id + ":" + kind;
+    Instant now = Instant.now();
+    lastAttempt.entrySet().removeIf(e ->
+        e.getValue().isBefore(now.minus(Duration.ofDays(1))));
+    Instant last = lastAttempt.get(key);
+    if (last != null && last.isAfter(now.minus(Duration.ofMinutes(5))))
+      return false;
+    lastAttempt.put(key, now);
+    boolean ok = send.getAsBoolean();
+    if (ok) lastAttempt.remove(key);
+    return ok;
+  }
+
   // Routine reminders (medicine, vitamins, pregnancy, habits): push
   // only — a daily email would be clutter — once per scheduled day, at
-  // or after the routine's time, skipped once ticked for today. The
-  // hourly job means the pop-up can land up to an hour after the time.
-  @Scheduled(fixedRate = 3_600_000, initialDelay = 90_000)
+  // or after the routine's time, skipped once ticked for today.
+  // Checked every minute, so it lands at the set time.
+  @Scheduled(fixedRate = 60_000, initialDelay = 45_000)
   public void sendRoutineReminders() {
     LocalDate today = LocalDate.now(zone);
     LocalTime now = LocalTime.now(zone);
