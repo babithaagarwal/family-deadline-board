@@ -2589,15 +2589,15 @@ export default function App() {
           {toBuyPreview.length > 0 && (
             <section className="tobuy-preview">
               <div className="tobuy-head-row">
-                <span className="tobuy-head">🛒 To buy ({toBuyPreview.length})</span>
-                <span className="tobuy-head-actions">
+                <span className="tobuy-title-group">
+                  <span className="tobuy-head">🛒 To buy ({toBuyPreview.length})</span>
                   <button className="tobuy-arrow" aria-expanded={toBuyOpen}
                     aria-label={toBuyOpen ? "Collapse To buy" : "Expand To buy"}
                     onClick={() => setToBuyOpen(o => !o)}>
                     <span aria-hidden="true">{toBuyOpen ? "▾" : "▸"}</span>
                   </button>
-                  <button className="tobuy-open" onClick={() => setScreen("shopping")}>Shopping ›</button>
                 </span>
+                <button className="tobuy-open" onClick={() => setScreen("shopping")}>Shopping ›</button>
               </div>
               {toBuyOpen && toBuyPreview.slice(0, 3).map(item => (
                 <span key={item.id} className="tobuy-line">
