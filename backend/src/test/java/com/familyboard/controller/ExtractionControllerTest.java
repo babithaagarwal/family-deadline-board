@@ -4,6 +4,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -51,5 +52,81 @@ class ExtractionControllerTest {
     ResponseEntity<Map<String, Object>> res =
         controller.fromPhoto(Map.of("imageBase64", ""));
     assertEquals(HttpStatus.BAD_REQUEST, res.getStatusCode());
+  }
+
+  private static Map<String, Object> draft(String title, String person,
+                                           String sourceText,
+                                           double confidence) {
+    Map<String, Object> draft = new LinkedHashMap<>();
+    draft.put("title", title);
+    draft.put("person", person);
+    draft.put("hosts", "");
+    draft.put("category", "event");
+    draft.put("date", "2026-12-25");
+    draft.put("time", "18:00");
+    draft.put("location", "4747 Denali Park Dr., Collierville");
+    draft.put("amount", "");
+    draft.put("actionNeeded", "");
+    draft.put("sourceText", sourceText);
+    draft.put("confidence", confidence);
+    return draft;
+  }
+
+  private static final List<String> PEOPLE =
+      List.of("Babitha", "Suresh", "Aarushi", "Ishita", "Everyone");
+
+  // The Dec 19 invite: model dropped the names (title="Bhajan", no
+  // hosts, hedged confidence). Exact name + hosts must come back and
+  // confidence must clear the auto-save bar.
+  @Test
+  void inviteRecoversExactEventNameAndHosts() {
+    Map<String, Object> out = ExtractionController.normalizeDraft(
+        draft("Bhajan", "Everyone",
+            "“Ayyappa Mandala Kaala Bhajan” | Date: December 25th, 2026 "
+                + "Time: 6:00 PM | Venue: 4747 Denali Park Dr., Collierville "
+                + "| Invited by: Thiru and Anuradha Yennagiri", 0.4),
+        PEOPLE, "");
+    assertEquals("Ayyappa Mandala Kaala Bhajan", out.get("title"));
+    assertEquals("Thiru and Anuradha Yennagiri", out.get("hosts"));
+    assertEquals("Everyone", out.get("person"));
+    assertTrue((Double) out.get("confidence") >= 0.75);
+    assertTrue(String.valueOf(out.get("sourceText"))
+        .contains("Thiru and Anuradha Yennagiri"));
+  }
+
+  @Test
+  void textInviteRecoversNamesFromNoticeItself() {
+    String invite = "You are cordially invited to\n"
+        + "“Ayyappa Mandala Kaala Bhajan”\n"
+        + "Date: December 25th, 2026\nTime: 6:00 PM\n"
+        + "Venue: 4747 Denali Park Dr., Collierville\n"
+        + "Invited by: Thiru and Anuradha Yennagiri";
+    Map<String, Object> out = ExtractionController.normalizeDraft(
+        draft("Event", "Everyone", "Date: December 25th, 2026", 0.45),
+        PEOPLE, invite);
+    assertEquals("Ayyappa Mandala Kaala Bhajan", out.get("title"));
+    assertEquals("Thiru and Anuradha Yennagiri", out.get("hosts"));
+    assertEquals("Everyone", out.get("person"));
+  }
+
+  @Test
+  void namedChildEventPersonWinsOverHosts() {
+    Map<String, Object> out = ExtractionController.normalizeDraft(
+        draft("Birthday Party", "Everyone",
+            "Aarushi's Birthday Party | Hosted by Babitha and Suresh", 0.4),
+        PEOPLE, "");
+    assertEquals("Aarushi's Birthday Party", out.get("title"));
+    assertEquals("Aarushi", out.get("person"));
+    assertEquals("Babitha and Suresh", out.get("hosts"));
+  }
+
+  @Test
+  void hostsOnlyFamilyNamesStayEveryone() {
+    Map<String, Object> out = ExtractionController.normalizeDraft(
+        draft("Spring Festival", "Everyone",
+            "Spring Festival | Hosted by Babitha and Suresh", 0.8),
+        PEOPLE, "");
+    assertEquals("Everyone", out.get("person"));
+    assertEquals("Babitha and Suresh", out.get("hosts"));
   }
 }
