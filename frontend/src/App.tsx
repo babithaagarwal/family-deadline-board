@@ -20,6 +20,7 @@ interface BoardItem {
   id: string;
   title: string;
   person: string;
+  hosts?: string;
   category: Category;
   date: string; // yyyy-mm-dd, or "" for shopping items (no date)
   time?: string;
@@ -343,7 +344,7 @@ function HowItWorks() {
     ["Say it", `Tap Say it and speak: ${VOICE_EXAMPLES}. Events save too.`],
     ["✉️ Sync Gmail + Calendar", "Connect once — it syncs hourly on its own and notifies you, even when the app is closed. Disconnect anytime in Settings."],
     ["👨‍👩‍👧‍👦 Shared board", "Everything lands sorted by person, on every family phone."],
-    ["🔔 Gentle nudge", "A reminder the day before and the morning of — no nagging."],
+    ["🔔 Gentle nudge", "A reminder the day before and 30 minutes before — no nagging."],
     ["🛒 Shopping", "Add what's finished at home and tap Find best price before you buy."],
     ["🔁 Routines", "Daily/weekly medicine, vitamins, pregnancy care and habits — tick today, keep the streak."],
   ];
@@ -511,6 +512,7 @@ function toBoardItem(api: ApiBoardItem): BoardItem {
     id: api.id,
     title: api.title ?? "",
     person: api.person ?? "Everyone",
+    hosts: api.hosts ?? undefined,
     category: (CATEGORIES as string[]).includes(api.category ?? "")
       ? (api.category as Category) : "other",
     date: normalizeDate(api.date),
@@ -651,7 +653,7 @@ function serverLastSync(fam: {
 }
 
 interface Draft {
-  title: string; person: Person; category: Category; date: string; time: string;
+  title: string; person: Person; hosts: string; category: Category; date: string; time: string;
   location: string; amount: string; actionNeeded: string; assignedTo: Person | "";
   sourceText: string; imageUrl?: string;
   confidence?: number; // AI extraction confidence 0-1, when AI read it
@@ -659,7 +661,7 @@ interface Draft {
 }
 
 const emptyDraft = (): Draft => ({
-  title: "", person: "Everyone", category: "school", date: iso(1), time: "",
+  title: "", person: "Everyone", hosts: "", category: "school", date: iso(1), time: "",
   location: "", amount: "", actionNeeded: "", assignedTo: "Everyone", sourceText: "",
 });
 
@@ -677,9 +679,19 @@ function draftFromText(text: string, people: Person[]): Draft {
     /grocer|shopping|ran out|buy |milk|rice|eggs|bread/.test(lower) ? "shopping" : "school";
   const timeMatch = text.match(/(\d{1,2}:\d{2}\s*(?:am|pm)?)/i);
   const amountMatch = text.match(/\$[\d,]+(?:\.\d{2})?/);
+  // Invite fallback keeps the names: quoted headline is the title,
+  // "Invited by …" is hosts (not the person), and a member named in
+  // the title is who the event is for.
+  const quoted = text.match(/[“"]([^”"]{3,90})[”"]/)?.[1]?.trim() ?? "";
   const firstLine = text.trim().split("\n")[0]?.slice(0, 80) ?? "";
+  const title = quoted || firstLine;
+  const hosts = text.match(
+    /(?:invited by|hosted by|organized by|presented by|hosts?)\s*[:\-]?\s*([^\n|.;]+)/i,
+  )?.[1]?.trim().replace(/[,.;:]+$/, "") ?? "";
+  const titlePerson = people.find(p => p !== "Everyone"
+    && title.toLowerCase().includes(p.toLowerCase()));
   return {
-    ...emptyDraft(), title: firstLine, person, category,
+    ...emptyDraft(), title, person: titlePerson ?? person, hosts, category,
     date: category === "shopping" ? "" : iso(1),
     time: timeMatch ? timeMatch[1] : "", amount: amountMatch ? amountMatch[0] : "",
     sourceText: text.trim(),
@@ -698,15 +710,35 @@ function draftFromExtraction(result: ExtractionDraft, people: Person[], imageUrl
   const time = /^\d{1,2}:\d{2}$/.test(result.time) ? result.time : "";
   return {
     ...emptyDraft(),
-    title: result.title ?? "", person, category, date, time,
+    title: result.title ?? "", person, hosts: result.hosts ?? "",
+    category, date, time,
     location: result.location ?? "", amount: result.amount ?? "",
     actionNeeded: result.actionNeeded ?? "",
-    assignedTo: "Everyone",
+    // A named person's event assigns to them; Everyone stays Everyone.
+    assignedTo: person,
     sourceText: result.sourceText ?? "",
     imageUrl,
     confidence: typeof result.confidence === "number" ? result.confidence : undefined,
     aiRead: true,
   };
+}
+
+
+// Auto-save rule: title + date at >=0.5 confidence, or a clear event
+// (exact name + date + time/place/hosts) even if the model hedged to
+// 0.35 — uploading an invite should just add it, with Undo.
+const GENERIC_TITLES = new Set(["", "event", "events", "invitation",
+  "invite", "party", "bhajan", "celebration", "gathering", "function",
+  "program", "reminder", "notice", "join us", "save the date"]);
+function shouldAutoSave(result: ExtractionDraft, extracted: Draft): boolean {
+  const title = extracted.title.trim();
+  if (!title || GENERIC_TITLES.has(title.toLowerCase())) return false;
+  if (extracted.category !== "shopping"
+      && !/^\d{4}-\d{2}-\d{2}$/.test(result.date)) return false;
+  const confidence = result.confidence ?? 0;
+  if (confidence >= 0.5) return true;
+  return confidence >= 0.35 && extracted.category === "event"
+    && Boolean(extracted.time || extracted.location || extracted.hosts);
 }
 
 // Read a photo file, downscaling to max 1600px JPEG via canvas so uploads
@@ -874,7 +906,7 @@ export default function App() {
   const [startBusy, setStartBusy] = useState(false);
   const [startError, setStartError] = useState("");
   const [filter, setFilter] = useState<Person | "All">("All");
-  const [toBuyOpen, setToBuyOpen] = useState(true);
+  const [toBuyOpen, setToBuyOpen] = useState(false); // collapsed by default
   const [routines, setRoutines] = useState<Routine[]>(() =>
     familyId ? loadCachedRoutines(familyId) : []);
   const [routinesOpen, setRoutinesOpen] = useState(false);
@@ -1314,7 +1346,7 @@ export default function App() {
         keys: { p256dh: json.keys.p256dh, auth: json.keys.auth },
       });
       setPushEnabled(true);
-      setPushMessage("Phone notifications on ✓ Reminders will pop up day before + morning of.");
+      setPushMessage("Phone notifications on ✓ Reminders will pop up day before + 30 minutes before.");
     } catch {
       setPushMessage("Couldn't turn on notifications yet — the board service may still be waking up, or push isn't configured on the server. Try again in a minute.");
     } finally {
@@ -1597,10 +1629,7 @@ export default function App() {
   // unsure read (<0.5) goes to confirm first.
   async function handleExtraction(result: ExtractionDraft, imageUrl?: string) {
     const extracted = draftFromExtraction(result, PEOPLE, imageUrl);
-    const confident = (result.confidence ?? 0) >= 0.5
-      && extracted.title.trim() !== ""
-      && (extracted.category === "shopping"
-        || /^\d{4}-\d{2}-\d{2}$/.test(result.date));
+    const confident = shouldAutoSave(result, extracted);
     if (confident) {
       await saveDraft(extracted, true);
     } else {
@@ -1662,10 +1691,7 @@ export default function App() {
           imageUrl = photo.imageUrl;
           const result = await extractPhoto(photo.base64, photo.mimeType, iso(0), [...PEOPLE], mode);
           const extracted = draftFromExtraction(result, PEOPLE, imageUrl);
-          const confident = (result.confidence ?? 0) >= 0.5
-            && extracted.title.trim() !== ""
-            && (extracted.category === "shopping"
-              || /^\d{4}-\d{2}-\d{2}$/.test(result.date));
+          const confident = shouldAutoSave(result, extracted);
           if (confident) {
             const saved = await saveDraft(extracted, true, { stay: true });
             if (saved) savedIds.push(saved.id);
@@ -1770,6 +1796,7 @@ export default function App() {
     if (!toSave.title.trim()) { setToast("Give it a title first"); return null; }
     const localItem: BoardItem = {
       id: `item-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, title: toSave.title.trim(), person: toSave.person,
+      hosts: toSave.hosts.trim() || undefined,
       category: toSave.category, date: toSave.date, time: toSave.time || undefined,
       location: toSave.location || undefined, amount: toSave.amount || undefined,
       actionNeeded: toSave.actionNeeded || undefined, assignedTo: toSave.assignedTo || "Everyone",
@@ -1781,7 +1808,8 @@ export default function App() {
       setSyncing(true);
       try {
         const created = await apiAddItem(familyId, {
-          title: localItem.title, person: localItem.person, category: localItem.category,
+          title: localItem.title, person: localItem.person, hosts: localItem.hosts,
+          category: localItem.category,
           date: localItem.date || undefined, time: timeForApi(toSave.time),
           location: localItem.location, amount: localItem.amount,
           actionNeeded: localItem.actionNeeded,
@@ -1810,7 +1838,7 @@ export default function App() {
       setUndoItemIds([saved.id]);
       setToast(saved.category === "shopping"
         ? `Added ✓ ${saved.title} to the shopping list`
-        : `Added ✓ ${saved.title} — reminder set day before + morning of`);
+        : `Added ✓ ${saved.title} — reminder set day before + 30 min before`);
     } else if (auto) {
       setUndoItemIds([saved.id]);
       setToast(`Added ✓ ${saved.title} on this phone (offline — reminder starts once synced)`);
@@ -1922,10 +1950,11 @@ export default function App() {
         const d = draftFromExtraction(proposal, PEOPLE);
         try {
           const created = await apiAddItem(familyId, {
-            title: d.title, person: d.person, category: d.category, date: d.date,
+            title: d.title, person: d.person, hosts: d.hosts || undefined,
+            category: d.category, date: d.date,
             time: timeForApi(d.time), location: d.location || undefined,
             amount: d.amount || undefined, actionNeeded: d.actionNeeded || undefined,
-            assignedTo: "Everyone",
+            assignedTo: d.assignedTo || "Everyone",
             done: false, sourceText: d.sourceText || undefined,
             source: proposal.source,
           });
@@ -1981,7 +2010,7 @@ export default function App() {
       }
       setGoogleConnected(true);
       if (added.length > 0) {
-        setToast(`Added ✓ ${added.length} from sync — reminder set day before + morning of`);
+        setToast(`Added ✓ ${added.length} from sync — reminder set day before + 30 min before`);
       } else if (!auto && skipped > 0 && needsConfirm.length === 0) {
         setToast("Already on the board — duplicates skipped ✓");
       }
@@ -2047,10 +2076,11 @@ export default function App() {
     const d = draftFromExtraction(proposal, PEOPLE);
     try {
       const created = await apiAddItem(familyId, {
-        title: d.title, person: d.person, category: d.category, date: d.date,
+        title: d.title, person: d.person, hosts: d.hosts || undefined,
+        category: d.category, date: d.date,
         time: timeForApi(d.time), location: d.location || undefined,
         amount: d.amount || undefined, actionNeeded: d.actionNeeded || undefined,
-        assignedTo: "Everyone",
+        assignedTo: d.assignedTo || "Everyone",
         done: false, sourceText: d.sourceText || undefined,
         source: proposal.source,
       });
@@ -2059,7 +2089,7 @@ export default function App() {
       setSyncAdded(prev => [...prev, { item, source: proposal.source }]);
       setOnline(true);
       setProposals(prev => prev.filter((_, i) => i !== index));
-      setToast(`Added ✓ ${d.title} — reminder set day before + morning of`);
+      setToast(`Added ✓ ${d.title} — reminder set day before + 30 min before`);
     } catch {
       setOnline(false);
       setGoogleSyncError("Couldn't add that one — board may be waking up. Try Add again.");
@@ -2101,7 +2131,7 @@ export default function App() {
 
   // Nudge to check what's finished: one dated shopping item per
   // selected day at the chosen time, so existing day-before +
-  // morning-of email/push reminders fire. Duplicate-safe per day/time.
+  // 30-minutes-before email/push reminders fire. Duplicate-safe.
   const CHECK_DAYS: [number, string][] = [[1, "Mon"], [2, "Tue"], [3, "Wed"], [4, "Thu"], [5, "Fri"], [6, "Sat"], [0, "Sun"]];
   const CHECK_TIMES: [string, string][] = [["08:00", "8am"], ["09:00", "9am"], ["10:00", "10am"], ["18:00", "6pm"]];
   const selectedCheckDays = CHECK_DAYS.filter(([d]) => checkDays.includes(d));
@@ -2364,6 +2394,7 @@ export default function App() {
           </div>
           <label>Action needed<input value={draft.actionNeeded} onChange={e => setDraft({ ...draft, actionNeeded: e.target.value })} placeholder="e.g. Pick up early" /></label>
           <label>Location<input value={draft.location} onChange={e => setDraft({ ...draft, location: e.target.value })} /></label>
+          <label>Hosts<input value={draft.hosts} onChange={e => setDraft({ ...draft, hosts: e.target.value })} placeholder="e.g. Thiru and Anuradha Yennagiri" /></label>
         </div>
       </details>
     </div>
@@ -2535,11 +2566,15 @@ export default function App() {
           {toBuyPreview.length > 0 && (
             <section className="tobuy-preview">
               <div className="tobuy-head-row">
-                <button className="tobuy-toggle" aria-expanded={toBuyOpen}
-                  onClick={() => setToBuyOpen(o => !o)}>
-                  🛒 To buy ({toBuyPreview.length}) <span aria-hidden="true">{toBuyOpen ? "▾" : "▸"}</span>
-                </button>
-                <button className="tobuy-open" onClick={() => setScreen("shopping")}>Shopping ›</button>
+                <span className="tobuy-head">🛒 To buy ({toBuyPreview.length})</span>
+                <span className="tobuy-head-actions">
+                  <button className="tobuy-arrow" aria-expanded={toBuyOpen}
+                    aria-label={toBuyOpen ? "Collapse To buy" : "Expand To buy"}
+                    onClick={() => setToBuyOpen(o => !o)}>
+                    <span aria-hidden="true">{toBuyOpen ? "▾" : "▸"}</span>
+                  </button>
+                  <button className="tobuy-open" onClick={() => setScreen("shopping")}>Shopping ›</button>
+                </span>
               </div>
               {toBuyOpen && toBuyPreview.slice(0, 3).map(item => (
                 <span key={item.id} className="tobuy-line">
@@ -2694,7 +2729,7 @@ export default function App() {
                   </button>
                   <p className="note routine-note">
                     Reminder pops up on phones with notifications on,
-                    around the time you set, until ticked for the day.
+                    at the time you set, until ticked for the day.
                   </p>
                 </div>
               </>
@@ -2718,6 +2753,7 @@ export default function App() {
                     <div className="card-main">
                       <strong>{item.title}</strong>
                       <span className="meta">{item.person} · {prettyDate(item.date)}{item.time ? ` · ${item.time}` : ""}{item.amount ? ` · ${item.amount}` : ""}</span>
+                      {item.hosts && <span className="meta">Hosted by {item.hosts}</span>}
                       {item.actionNeeded && <span className="meta">{item.actionNeeded}</span>}
                     </div>
                     {parseAssignees(item.assignedTo).length > 0 || item.person === "Everyone"
@@ -2805,6 +2841,7 @@ export default function App() {
           <button className="link" onClick={goBoard}>← Board</button>
           <h2>{selected.title}</h2>
           <p className="meta big">{selected.person} · {selected.category} · {prettyDate(selected.date)}{selected.time ? ` · ${selected.time}` : ""}</p>
+          {selected.hosts && <p className="meta big">Hosted by {selected.hosts}</p>}
           {selected.location && <p className="meta big">📍 {selected.location}</p>}
           {selected.amount && <p className="meta big">Amount: {selected.amount}</p>}
           {selected.actionNeeded && <p className="meta big">Action: {selected.actionNeeded}</p>}
@@ -2815,7 +2852,7 @@ export default function App() {
             onChange={next => void assignOwner(selected, next)} />
           <p className="note">{selected.category === "shopping" && !selected.date
               ? "Shopping item — no date, so no reminders. It stays on the shopping list until checked off."
-              : "Reminders: day before + morning of (defaults)."}</p>
+              : "Reminders: day before + 30 minutes before (no time set: morning of)."}</p>
           <button className="primary wide" onClick={() => void toggleDone(selected)}>
             {selected.done ? "Mark not done" : "Mark done ✓"}
           </button>
@@ -3054,6 +3091,7 @@ export default function App() {
                   {` · ${prettyDate(entry.item.date)}`}{entry.item.time ? ` · ${entry.item.time}` : ""}
                   {entry.item.amount ? ` · ${entry.item.amount}` : ""}
                 </span>
+                {entry.item.hosts && <span className="meta">Hosted by {entry.item.hosts}</span>}
                 {entry.item.actionNeeded && <span className="meta">{entry.item.actionNeeded}</span>}
                 {entry.item.location && <span className="meta">📍 {entry.item.location}</span>}
               </div>
@@ -3072,6 +3110,7 @@ export default function App() {
                   {proposal.date ? ` · ${prettyDate(proposal.date)}` : ""}{proposal.time ? ` · ${proposal.time}` : ""}
                   {proposal.amount ? ` · ${proposal.amount}` : ""}
                 </span>
+                {proposal.hosts && <span className="meta">Hosted by {proposal.hosts}</span>}
                 {proposal.actionNeeded && <span className="meta">{proposal.actionNeeded}</span>}
                 {proposal.location && <span className="meta">📍 {proposal.location}</span>}
                 {proposal.sourceText && <span className="meta">“{proposal.sourceText}”</span>}
@@ -3193,7 +3232,7 @@ export default function App() {
 
           <details className="collapse-card" open>
             <summary>🔔 Phone notifications{pushEnabled ? " · On" : ""}</summary>
-            <p className="note">Reminders pop up day before + morning of. iPhone: open from the Home Screen icon first.</p>
+            <p className="note">Reminders pop up day before + 30 minutes before (morning of if no time set). iPhone: open from the Home Screen icon first.</p>
             {pushEnabled ? (
               <button className="wide" disabled={pushBusy} onClick={() => void handleDisablePush()}>
                 {pushBusy ? "Turning off…" : "✓ Phone notifications on — tap to turn off"}
