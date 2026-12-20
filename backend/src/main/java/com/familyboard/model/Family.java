@@ -106,7 +106,18 @@ public class Family {
     LinkedHashSet<String> seen = seenGmailIds();
     seen.addAll(ids);
     List<String> kept = new ArrayList<>(seen);
-    if (kept.size() > cap) kept = kept.subList(kept.size() - cap, kept.size());
+    if (kept.size() > cap) {
+      // Version markers ("v:...") stay pinned so a one-time seen-list
+      // reset does not re-trigger when old ids fall off the cap.
+      List<String> markers = kept.stream()
+          .filter(id -> id.startsWith("v:")).toList();
+      List<String> rest = kept.stream()
+          .filter(id -> !id.startsWith("v:")).toList();
+      int keepRest = Math.max(0, cap - markers.size());
+      kept = new ArrayList<>(markers);
+      kept.addAll(rest.subList(Math.max(0, rest.size() - keepRest),
+          rest.size()));
+    }
     try {
       gmailSeenIdsJson = MAPPER.writeValueAsString(kept);
     } catch (Exception e) {

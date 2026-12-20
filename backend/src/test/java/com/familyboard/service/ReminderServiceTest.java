@@ -58,4 +58,19 @@ class ReminderServiceTest {
     assertFalse(ReminderService.thirtyMinutesBeforeDue(
         LocalDateTime.of(2026, 12, 25, 17, 30), null));
   }
+
+  @Test
+  void cleanupKeepsKohlsCashDropsStoreCredit() {
+    assertTrue(ReminderService.realCoupon(
+        "$15 kohl's cash check expiry in the store app check by 2027-01-01",
+        "coupon"));
+    assertFalse(ReminderService.realCoupon(
+        "fabletics unused store credit $20 expires dec 31", "coupon"));
+    assertFalse(ReminderService.realCoupon(
+        "$20 store credit expires dec 31", "coupon"));
+    assertTrue(ReminderService.realCoupon(
+        "walgreens 50% off code asap50 expires dec 19", "coupon"));
+    assertFalse(ReminderService.realCoupon(
+        "gap 70% off expires dec 24", "coupon"));
+  }
 }

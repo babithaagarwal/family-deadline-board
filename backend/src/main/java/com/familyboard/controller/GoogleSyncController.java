@@ -80,8 +80,9 @@ public class GoogleSyncController {
       "https://www.googleapis.com/auth/calendar.readonly";
   private static final List<String> ALL_SOURCES = List.of("gmail", "calendar");
   // Meaningful only: money due, school forms/deadlines, appointments,
-  // RSVP/sign-ups, deliveries needing action, big coupons (40%+ or
-  // dollar-value cash/rewards with expiry), and real applied-job
+  // RSVP/sign-ups, deliveries needing action, real coupons only
+  // (earned dollar cash/rewards, or a coupon/code 40%+ / $-off with
+  // expiry — never store-credit promos), and real applied-job
   // interviews/action-required. No sale/promo/newsletter, job-alert,
   // build/deployment, or trade-confirmation terms — those flooded
   // the board. Extraction + the strict filter in addProposal enforce
@@ -99,7 +100,8 @@ public class GoogleSyncController {
       + " OR \"arriving tomorrow\" OR \"interview scheduled\""
       + " OR \"invitation to interview\" OR \"schedule your interview\""
       + " OR \"phone screen\" OR \"assessment due\""
-      + " OR \"Kohl's Cash\""
+      + " OR \"Kohl's Cash\" OR \"cash earned\" OR \"rewards earned\""
+      + " OR \"coupon code\" OR \"promo code\""
       + " OR \"40% off\" OR \"45% off\" OR \"50% off\" OR \"55% off\""
       + " OR \"60% off\" OR \"70% off\" OR \"75% off\" OR \"80% off\")"
       + " -category:social"
@@ -107,6 +109,8 @@ public class GoogleSyncController {
       + " -newsletter -\"job alert\" -\"job opportunity\""
       + " -\"roles closing\" -\"developer roles\""
       + " -\"trade confirmation\" -\"trade confirmations\""
+      + " -fabletics -\"store credit\" -\"member credit\""
+      + " -\"unused credit\" -\"promotional credit\""
       + " -from:github.com -from:render.com -from:vercel.com";
 
   // AI quota guard: extract at most this many NEW Gmail messages per
@@ -117,6 +121,11 @@ public class GoogleSyncController {
   private static final int MAX_GMAIL_EXTRACT_PER_SYNC = 10;
   private static final int MAX_CALENDAR_PER_SYNC = 50;
   private static final int MAX_SEEN_GMAIL_IDS = 500;
+  // One-time seen-list reset marker: mail extracted under the old
+  // coupon rules (e.g. a Kohl's Cash email dropped for having no
+  // expiry date, a Fabletics store-credit promo kept) is re-scanned
+  // once under the real-coupons-only rules, then seen again.
+  private static final String SEEN_RESET_MARKER = "v:only-real-coupons-1";
   private static final List<String> CATEGORIES = List.of(
       "school", "appointment", "bill", "coupon", "signup", "event",
       "shopping", "other");
@@ -350,6 +359,8 @@ public class GoogleSyncController {
         List<String> ids = gmailMessageIds(accessToken);
         found = ids.size();
         Set<String> seen = family.seenGmailIds();
+        boolean seenReset = !seen.contains(SEEN_RESET_MARKER);
+        if (seenReset) seen = Set.of();
         List<String> fresh = new ArrayList<>();
         for (String id : ids) {
           if (seen.contains(id)) reasons.merge("duplicate", 1, Integer::sum);
@@ -360,12 +371,28 @@ public class GoogleSyncController {
         java.util.Collections.reverse(fresh);
         int extracted = 0;
         List<String> processed = new ArrayList<>();
+        if (seenReset) processed.add(SEEN_RESET_MARKER);
+        // Fetch fresh bodies once. Earned dollar cash/rewards
+        // (Kohl's Cash) is parsed deterministically first — no AI,
+        // no quota, and no expiry date in the email cannot drop it —
+        // so it lands even when the AI extraction cap is full.
+        Map<String, String> texts = new LinkedHashMap<>();
+        for (String id : fresh) texts.put(id, gmailText(accessToken, id));
+        for (Map.Entry<String, String> e : texts.entrySet()) {
+          Map<String, Object> cash = earnedCashDraft(e.getValue(), today);
+          if (cash == null) continue;
+          String reason = addDraft(proposals, cash, source, today);
+          processed.add(e.getKey());
+          if ("kept".equals(reason)) kept++;
+          else reasons.merge(reason, 1, Integer::sum);
+        }
         for (String id : fresh) {
+          if (processed.contains(id)) continue;
           if (extracted >= MAX_GMAIL_EXTRACT_PER_SYNC) {
             reasons.merge("deferred", 1, Integer::sum);
             continue;
           }
-          String text = gmailText(accessToken, id);
+          String text = texts.get(id);
           extracted++;
           String reason = addProposal(proposals, text, source, today,
               people, background);
@@ -374,7 +401,9 @@ public class GoogleSyncController {
             // with every remaining message. This and the rest stay
             // unseen, so the next sync retries them.
             reasons.merge("aiBusy", 1, Integer::sum);
-            int remaining = fresh.size() - processed.size() - 1;
+            int remaining = (int) fresh.stream()
+                .filter(fid -> !processed.contains(fid) && !fid.equals(id))
+                .count();
             if (remaining > 0) reasons.merge("deferred", remaining, Integer::sum);
             break;
           }
@@ -606,8 +635,93 @@ public class GoogleSyncController {
     boolean gmail = "gmail".equals(source);
     Map<String, Object> draft =
         extraction.extractTextDraft(text, today, people, gmail, background);
+    // Earned cash/rewards with no expiry in the email: the AI is told
+    // to drop dateless mail, so parse it deterministically instead.
+    // Prefer the AI draft only when it found a real future expiry.
+    if (gmail) {
+      Map<String, Object> cash = earnedCashDraft(text, today);
+      if (cash != null && (draft == null
+          || str(draft.get("title")).isBlank()
+          || !todayOrFutureDate(draft.get("date"), today, true))) {
+        return addDraft(proposals, cash, source, today);
+      }
+    }
     if (draft == null) return "aiFailed";
     return addDraft(proposals, draft, source, today);
+  }
+
+  // Earned dollar cash/rewards parsed straight from the email, no AI:
+  // "You earned $15.00 Kohl's Cash on order #..." has no expiry date
+  // in the body (it lives in the store app), so the old date-required
+  // filter dropped a real coupon while store-credit promos showed.
+  // Keep it with a check-by date of earned + 14 days (not a claimed
+  // expiry — the action says to check the app); if that already
+  // passed but the cash was earned within 21 days, check in 2 days.
+  // Store/member/promotional credit (Fabletics-style) never counts.
+  static Map<String, Object> earnedCashDraft(String text, String today) {
+    if (text == null || text.isBlank()) return null;
+    String all = text.toLowerCase(Locale.ROOT);
+    if (all.matches(".*(fabletics|store credit|member credit|vip credit"
+        + "|promotional credit|bonus credit|unused credit).*")) {
+      return null;
+    }
+    java.util.regex.Matcher m = java.util.regex.Pattern.compile(
+        "(?i)earned\\s+\\$(\\d+(?:\\.\\d{1,2})?)\\s+"
+            + "([A-Za-z][A-Za-z'\\u2019 .-]{0,30}?\\b(?:Cash|Rewards?))\\b")
+        .matcher(text);
+    if (!m.find()) return null;
+    String amount = m.group(1).replaceAll("\\.00$", "");
+    String name = m.group(2).trim().replaceAll("\\s+", " ");
+    LocalDate todayDate;
+    try {
+      todayDate = LocalDate.parse(today);
+    } catch (Exception e) {
+      todayDate = LocalDate.now();
+    }
+    LocalDate earned = emailDate(text);
+    if (earned == null) earned = todayDate;
+    if (earned.isBefore(todayDate.minusDays(21))) return null;
+    LocalDate checkBy = earned.plusDays(14);
+    if (!checkBy.isAfter(todayDate)) checkBy = todayDate.plusDays(2);
+    Map<String, Object> draft = new LinkedHashMap<>();
+    draft.put("title", "$" + amount + " " + name);
+    draft.put("person", "Everyone");
+    draft.put("hosts", "");
+    draft.put("category", "coupon");
+    draft.put("date", checkBy.toString());
+    draft.put("time", "");
+    draft.put("location", "");
+    draft.put("amount", "$" + amount);
+    draft.put("actionNeeded",
+        "Check expiry in the store app — expiry was not in the email");
+    draft.put("sourceText", "Earned $" + m.group(1) + " " + name
+        + " | expiry not in email, check by " + checkBy);
+    draft.put("confidence", 0.95);
+    return draft;
+  }
+
+  // The email's own Date header (when cash was earned), or null.
+  private static LocalDate emailDate(String text) {
+    java.util.regex.Matcher m = java.util.regex.Pattern.compile(
+        "(?m)^Date:\\s*(.+)$").matcher(text);
+    if (!m.find()) return null;
+    String raw = m.group(1).trim();
+    try {
+      return java.time.ZonedDateTime.parse(raw,
+          DateTimeFormatter.RFC_1123_DATE_TIME).toLocalDate();
+    } catch (Exception ignored) {
+      // Fall through to ISO-ish dates.
+    }
+    java.util.regex.Matcher iso = java.util.regex.Pattern.compile(
+        "(\\d{4}-\\d{2}-\\d{2})").matcher(raw);
+    if (iso.find()) {
+      try {
+        return LocalDate.parse(iso.group(1));
+      } catch (Exception ignored) {
+        return null;
+      }
+    }
+    return null;
   }
 
   private String addDraft(List<Map<String, Object>> proposals,
@@ -710,11 +824,12 @@ public class GoogleSyncController {
 
   // Deterministic backstop behind the AI prompt: only dues, school
   // deadlines/forms, appointments, RSVP/sign-ups, deliveries needing
-  // action, real coupons (40%+ or dollar-value cash/rewards, with
-  // expiry), and real applied-job interviews/action-required survive
+  // action, real coupons only (earned dollar cash/rewards, or a
+  // coupon/code 40%+ / $-off with expiry; never store-credit promos),
+  // and real applied-job interviews/action-required survive
   // Gmail sync. Job alerts, build/deployment mail, and trade
   // confirmations never do.
-  private static boolean meaningfulGmail(Map<String, Object> draft) {
+  static boolean meaningfulGmail(Map<String, Object> draft) {
     String title = str(draft.get("title"));
     String category = str(draft.get("category")).toLowerCase(Locale.ROOT);
     String action = str(draft.get("actionNeeded"));
@@ -725,13 +840,20 @@ public class GoogleSyncController {
     if (title.isBlank()) return false;
     boolean core = List.of("bill", "school", "appointment", "signup", "event")
         .contains(category);
-    if (action.isBlank() && !core) return false;
+    if (action.isBlank() && !core && !"coupon".equals(category)) return false;
+    // Never: store/member/promotional credit promos (Fabletics-style
+    // "unused store credit"), whatever category the AI filed them in.
+    if (all.matches(".*(fabletics|store credit|member credit|vip credit"
+        + "|promotional credit|bonus credit|unused credit).*")) {
+      return false;
+    }
     if (draft.get("confidence") instanceof Number n && n.doubleValue() < 0.35) {
       return false;
     }
     // Never: sales/deals/promos/newsletters/greetings, any percent.
     // A 50%-off sale is still a sale, not a coupon.
-    if (!core && all.matches(".*(newsletter|morning edition|daily edition"
+    if (!core && !"coupon".equals(category)
+        && all.matches(".*(newsletter|morning edition|daily edition"
         + "|happy holidays|holiday note|bus departure|free shipping"
         + "|shop now|shop the|new arrivals|sweaters?|\\bsale\\b|\\bdeals?\\b"
         + "|last day|ends today|check deals|review offer).*")) {
@@ -769,20 +891,22 @@ public class GoogleSyncController {
         java.util.regex.Pattern.compile("(\\d{1,3})\\s*%").matcher(all);
     int maxPct = -1;
     while (pct.find()) maxPct = Math.max(maxPct, Integer.parseInt(pct.group(1)));
-    // Real coupons only: explicit coupon/cash/rewards wording and an
-    // expiry, worth 40%+ off or a dollar amount (e.g. Kohl's Cash).
+    // Real coupons only, exactly two kinds:
+    // 1. Earned dollar cash/rewards with an amount (Kohl's Cash $15)
+    //    — real even with no expiry in the email (check-by date).
+    //    "Credit" no longer counts: store credit is a promo.
+    // 2. A coupon/promo code worth 40%+ or $-off WITH a stated
+    //    expiry. A percent-off sale with no code is still a sale.
     if ("coupon".equals(category)) {
       boolean expiry = all.matches(
-          ".*(expir|valid (until|through|thru)|use by|redeem by).*");
-      boolean dollarValue = all.matches(".*(\\$\\s*\\d|\\bcash\\b|rewards?"
-          + "|\\bcredit\\b).*");
-      // Dollar cash/rewards with an amount (Kohl's Cash $15) is real
-      // even if the AI dropped the word "expires" — its date is the
-      // expiry. Percent coupons still need stated expiry wording.
-      boolean cashValue = all.matches(".*(\\$\\s*\\d.*\\b(cash|rewards?|credit)\\b"
-          + "|\\b(cash|rewards?|credit)\\b.*\\$\\s*\\d).*");
-      return ((expiry && (maxPct >= 40 || dollarValue)) || cashValue)
-          && all.matches(".*\\b(coupon|promo code|code|cash|rewards?|credit)\\b.*");
+          ".*(expir|valid (until|through|thru)|use by|redeem by|check by).*");
+      boolean dollarCash = all.matches(
+          ".*(\\$\\s*\\d.*\\b(cash|rewards?)\\b"
+              + "|\\b(cash|rewards?)\\b.*\\$\\s*\\d).*");
+      boolean code = all.matches(
+          ".*\\b(coupon|promo code|code\\s*[:#]?\\s*[a-z0-9]{3,})\\b.*");
+      boolean dollarOff = all.matches(".*\\$\\s*\\d+\\s*off\\b.*");
+      return dollarCash || (expiry && code && (maxPct >= 40 || dollarOff));
     }
     if (core) return true;
     // "other" for deliveries, plus bill/school/appointment wording the

@@ -59,4 +59,62 @@ class GoogleSyncQuotaTest {
     assertNull(GoogleSyncController.calendarDraft(
         "Calendar event: \nStarts: 2026-12-25", List.of("Everyone")));
   }
+
+  @Test
+  void kohlsCashWithNoExpiryIsKeptWithCheckByDate() {
+    // The real Dec 18 email: no expiry date anywhere in the body.
+    Map<String, Object> draft = GoogleSyncController.earnedCashDraft(
+        "Email subject: Nice work! Here's your Kohl's Cash.\n"
+            + "From: Kohl's <Kohls@t.kohls.com>\n"
+            + "Date: Fri, 18 Dec 2026 15:28:03 -0600\n\n"
+            + "Great job! You earned $15.00 Kohl's Cash on order #123.",
+        "2026-12-20");
+    assertEquals("$15 Kohl's Cash", draft.get("title"));
+    assertEquals("coupon", draft.get("category"));
+    // Earned Dec 18 + 14 days, labelled check-by, not a fake expiry.
+    assertEquals("2027-01-01", draft.get("date"));
+    assertTrue(String.valueOf(draft.get("actionNeeded"))
+        .contains("Check expiry"));
+    assertTrue(GoogleSyncController.meaningfulGmail(draft));
+  }
+
+  @Test
+  void storeCreditPromosNeverCountAsCoupons() {
+    assertNull(GoogleSyncController.earnedCashDraft(
+        "Date: Fri, 18 Dec 2026 15:28:03 -0600\n\n"
+            + "You earned $20 Fabletics store credit, use it soon!",
+        "2026-12-20"));
+    Map<String, Object> fabletics = Map.of(
+        "title", "Fabletics unused store credit $20",
+        "category", "coupon", "date", "2026-12-31",
+        "actionNeeded", "Use your credit before it expires",
+        "sourceText", "$20 store credit expires Dec 31",
+        "confidence", 0.9);
+    assertFalse(GoogleSyncController.meaningfulGmail(fabletics));
+  }
+
+  @Test
+  void percentSaleNeedsCodeAndExpiryToBeCoupon() {
+    Map<String, Object> sale = Map.of(
+        "title", "Gap 70% off everything", "category", "coupon",
+        "date", "2026-12-24", "actionNeeded", "",
+        "sourceText", "70% off, expires Dec 24", "confidence", 0.9);
+    assertFalse(GoogleSyncController.meaningfulGmail(sale));
+    Map<String, Object> code = Map.of(
+        "title", "Walgreens 50% off prints", "category", "coupon",
+        "date", "2026-12-19", "actionNeeded", "",
+        "sourceText", "50% off with code ASAP50, expires Dec 19",
+        "confidence", 0.9);
+    assertTrue(GoogleSyncController.meaningfulGmail(code));
+  }
+
+  @Test
+  void seenResetMarkerSurvivesCap() {
+    Family family = new Family();
+    family.rememberGmailIds(List.of("v:only-real-coupons-1"), 500);
+    family.rememberGmailIds(
+        IntStream.range(0, 600).mapToObj(i -> "id" + i).toList(), 500);
+    assertTrue(family.seenGmailIds().contains("v:only-real-coupons-1"));
+    assertEquals(500, family.seenGmailIds().size());
+  }
 }

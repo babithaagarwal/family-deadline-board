@@ -343,7 +343,7 @@ function HowItWorks() {
     ["📸 Snap a notice", "Screenshot a school notice, invite, bill or coupon — AI reads the date for you."],
     ["Say it", `Tap Say it and speak: ${VOICE_EXAMPLES}. Events save too.`],
     ["✉️ Sync Gmail + Calendar", "Connect once — it syncs hourly on its own and notifies you, even when the app is closed. Disconnect anytime in Settings."],
-    ["👨‍👩‍👧‍👦 Shared board", "Everything lands sorted by person, on every family phone."],
+    ["👨‍👩‍👧‍👦 Shared board", "Everything lands sorted by person, on every family phone. Tap an event's 📍 location to open it in Google Maps."],
     ["🔔 Gentle nudge", "A reminder the day before and 30 minutes before — no nagging."],
     ["🛒 Shopping", "Add what's finished at home and tap Find best price before you buy."],
     ["🔁 Routines", "Daily/weekly medicine, vitamins, pregnancy care and habits — tick today, keep the streak."],
@@ -614,6 +614,28 @@ function priceCheckLinks(title: string): { label: string; href: string }[] {
     { label: "Target", href: `https://www.target.com/s?searchTerm=${q}` },
     { label: "Amazon", href: `https://www.amazon.com/s?k=${q}` },
   ];
+}
+
+// Event location -> Google Maps. A pasted Maps/web link is used as-is;
+// a plain venue/address becomes a Maps search (opens the Maps app on
+// phones), so tapping the location gives directions-ready results.
+function mapsUrl(location: string): string {
+  const trimmed = location.trim();
+  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(trimmed)}`;
+}
+
+function LocationLink({ location, className }: { location?: string; className?: string }) {
+  const trimmed = location?.trim();
+  if (!trimmed) return null;
+  return (
+    <a className={className ? `location-link ${className}` : "location-link"}
+      href={mapsUrl(trimmed)} target="_blank" rel="noopener noreferrer"
+      aria-label={`Open ${trimmed} in Google Maps`}
+      onClick={e => e.stopPropagation()}>
+      📍 {trimmed} <span aria-hidden="true">↗</span>
+    </a>
+  );
 }
 
 interface SyncAddedItem { item: BoardItem; source: GoogleSource; }
@@ -2393,7 +2415,8 @@ export default function App() {
               onChange={next => setDraft({ ...draft, assignedTo: next })} />
           </div>
           <label>Action needed<input value={draft.actionNeeded} onChange={e => setDraft({ ...draft, actionNeeded: e.target.value })} placeholder="e.g. Pick up early" /></label>
-          <label>Location<input value={draft.location} onChange={e => setDraft({ ...draft, location: e.target.value })} /></label>
+          <label>Location<input value={draft.location} onChange={e => setDraft({ ...draft, location: e.target.value })} placeholder="Venue or address — tap opens Google Maps" /></label>
+          <LocationLink location={draft.location} className="meta" />
           <label>Hosts<input value={draft.hosts} onChange={e => setDraft({ ...draft, hosts: e.target.value })} placeholder="e.g. Thiru and Anuradha Yennagiri" /></label>
         </div>
       </details>
@@ -2755,6 +2778,7 @@ export default function App() {
                       <span className="meta">{item.person} · {prettyDate(item.date)}{item.time ? ` · ${item.time}` : ""}{item.amount ? ` · ${item.amount}` : ""}</span>
                       {item.hosts && <span className="meta">Hosted by {item.hosts}</span>}
                       {item.actionNeeded && <span className="meta">{item.actionNeeded}</span>}
+                      <LocationLink location={item.location} className="meta" />
                     </div>
                     {parseAssignees(item.assignedTo).length > 0 || item.person === "Everyone"
                       ? <span className="badge assigned">
@@ -2842,7 +2866,9 @@ export default function App() {
           <h2>{selected.title}</h2>
           <p className="meta big">{selected.person} · {selected.category} · {prettyDate(selected.date)}{selected.time ? ` · ${selected.time}` : ""}</p>
           {selected.hosts && <p className="meta big">Hosted by {selected.hosts}</p>}
-          {selected.location && <p className="meta big">📍 {selected.location}</p>}
+          {selected.location?.trim() && (
+            <p className="meta big"><LocationLink location={selected.location} /></p>
+          )}
           {selected.amount && <p className="meta big">Amount: {selected.amount}</p>}
           {selected.actionNeeded && <p className="meta big">Action: {selected.actionNeeded}</p>}
           {selected.sourceText && <blockquote className="source"><span>Source</span>{selected.sourceText}</blockquote>}
@@ -2916,6 +2942,7 @@ export default function App() {
                     ariaLabel={`Buyer for ${item.title}`}
                     onChange={next => void assignOwner(item, next)} />
                   {item.actionNeeded && item.actionNeeded !== "Buy" && <p className="tiny-note">{item.actionNeeded}</p>}
+                  <LocationLink location={item.location} className="meta" />
                   {!isCheck && (
                     <div className="price-sheet">
                       <p className="note">Best price for “{priceSearchTerm(item.title)}”:</p>
@@ -3093,7 +3120,7 @@ export default function App() {
                 </span>
                 {entry.item.hosts && <span className="meta">Hosted by {entry.item.hosts}</span>}
                 {entry.item.actionNeeded && <span className="meta">{entry.item.actionNeeded}</span>}
-                {entry.item.location && <span className="meta">📍 {entry.item.location}</span>}
+                <LocationLink location={entry.item.location} className="meta" />
               </div>
               <div className="proposal-actions">
                 <button onClick={() => void undoSyncAdded(entry)}>Undo</button>
@@ -3112,7 +3139,7 @@ export default function App() {
                 </span>
                 {proposal.hosts && <span className="meta">Hosted by {proposal.hosts}</span>}
                 {proposal.actionNeeded && <span className="meta">{proposal.actionNeeded}</span>}
-                {proposal.location && <span className="meta">📍 {proposal.location}</span>}
+                <LocationLink location={proposal.location} className="meta" />
                 {proposal.sourceText && <span className="meta">“{proposal.sourceText}”</span>}
               </div>
               <div className="proposal-actions">
@@ -3161,7 +3188,7 @@ export default function App() {
             </span>
           </article>
           </details>
-          <details className="collapse-card" open><summary>👨‍👩‍👧‍👦 Board members &amp; photos</summary>
+          <details className="collapse-card"><summary>👨‍👩‍👧‍👦 Board members &amp; photos</summary>
           <p className="note">Add, rename or remove family members, then Save. Tap a photo or initial to add or change their photo.</p>
           {memberEdits.map((edit, i) => (
             <div className="row member-row" key={i}>
@@ -3230,7 +3257,7 @@ export default function App() {
           <button className="link" onClick={goBoard}>← Board</button>
           <h2>Settings</h2>
 
-          <details className="collapse-card" open>
+          <details className="collapse-card">
             <summary>🔔 Phone notifications{pushEnabled ? " · On" : ""}</summary>
             <p className="note">Reminders pop up day before + 30 minutes before (morning of if no time set). iPhone: open from the Home Screen icon first.</p>
             {pushEnabled ? (
@@ -3260,7 +3287,7 @@ export default function App() {
             </button>
           </details>
 
-          <details className="collapse-card" open>
+          <details className="collapse-card">
             <summary>🔄 Gmail / Calendar sync{googleConnected ? " · Connected" : ""}</summary>
             <label className="source-toggle">
               <input type="checkbox" checked={syncGmail} onChange={e => setSyncGmail(e.target.checked)} />

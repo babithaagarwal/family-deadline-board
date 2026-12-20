@@ -75,7 +75,7 @@ Save Changes — Render redeploys automatically.
 3. Tap **Sync now**. Items come from the last 30 days of
    meaningful Gmail only (bills/payment due, school deadlines/forms,
    appointments, RSVP/sign-ups, deliveries needing action, real
-   coupons only (40%+ or dollar-value cash/rewards with expiry),
+   coupons only (earned dollar cash/rewards like Kohl's Cash, kept with a check-by date when no expiry is stated, or a coupon/code 40%+ / $-off with expiry; store-credit promos such as Fabletics skipped and auto-deleted),
    real applied-job interviews/action-required with company + date,
    max 50; sales/promos/newsletters/holiday notes, job
    alerts/opportunities, build/deployment/GitHub/Render mail and
