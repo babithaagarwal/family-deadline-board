@@ -6,8 +6,11 @@ import java.util.UUID;
 public class BoardItem {
   @Id public UUID id = UUID.randomUUID();
   public UUID familyId;
-  public String title;
+  @Column(length = 512) public String title;
   public String person;
+  // Event host/organizer names as printed on the invite (not the
+  // family member the item is for); null when none was named.
+  @Column(length = 512) public String hosts;
   public String category; // school|appointment|bill|coupon|signup|event|shopping|other
   public LocalDate date; // null for shopping-list items (no date, no reminders)
   public LocalTime time;
@@ -25,7 +28,10 @@ public class BoardItem {
   public Boolean reminderDayBeforeSent = Boolean.FALSE;
   @Column(columnDefinition = "boolean default false")
   public Boolean reminderMorningSent = Boolean.FALSE;
-  public String sourceText;
+  // Timed items: the 30-minutes-before reminder (replaces morning-of).
+  @Column(columnDefinition = "boolean default false")
+  public Boolean reminderThirtyMinutesBeforeSent = Boolean.FALSE;
+  @Column(length = 2000) public String sourceText;
   // Where it came from: gmail|calendar for Google-synced items, else null.
   // Past synced items auto-delete daily; manual items never do.
   public String source;

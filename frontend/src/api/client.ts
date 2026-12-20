@@ -30,6 +30,7 @@ export interface ApiBoardItem {
   familyId?: string;
   title: string;
   person?: string | null;
+  hosts?: string | null;
   category?: string | null;
   date?: string | number[] | null;
   time?: string | number[] | null;
@@ -46,6 +47,7 @@ export interface ApiBoardItem {
 export interface NewBoardItem {
   title: string;
   person: string;
+  hosts?: string;
   category: string;
   date?: string; // yyyy-mm-dd; omitted for shopping items (no date)
   time?: string; // HH:mm (24h) for Jackson LocalTime
@@ -166,8 +168,9 @@ export function deleteItem(id: string): Promise<void> {
 // Throws on 503 (AI not configured / failed) so callers can fall back
 // to manual entry.
 export interface ExtractionDraft {
-  title: string;
+  title: string; // exact printed event/item name, names included
   person: string; // one of the people sent, or "" if unclear
+  hosts?: string; // host/organizer names as printed, separate from person
   category: string;
   date: string; // yyyy-mm-dd, or "" for shopping with no buy-by date
   time: string; // HH:mm 24h, or ""

@@ -23,9 +23,12 @@ import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 // Real AI extraction via Google Gemini (server-side only; the API key
 // never reaches the browser). Returns a DRAFT board item; the frontend
@@ -66,7 +69,7 @@ public class ExtractionController {
   private static final long DEADLINE_MS = 75_000;
   private static final long PER_ATTEMPT_MS = 25_000;
   private static final List<String> FIELDS = List.of(
-      "title", "person", "category", "date", "time", "location",
+      "title", "person", "hosts", "category", "date", "time", "location",
       "amount", "actionNeeded", "sourceText", "confidence");
 
   private final String apiKey;
@@ -104,7 +107,7 @@ public class ExtractionController {
     return extract(shopping
         ? shoppingPrompt(body)
         : prompt(body, "the attached photo/screenshot of a notice"),
-        imagePart, false);
+        imagePart, false, people(body.get("people")), "");
   }
 
   // Pasted-text extraction. Body: {text, today, people}
@@ -114,7 +117,8 @@ public class ExtractionController {
     if (text.isBlank()) {
       return error(HttpStatus.BAD_REQUEST, "text is required");
     }
-    return extract(prompt(body, "the notice text below") + "\n\nNotice text:\n" + text, null, false);
+    return extract(prompt(body, "the notice text below") + "\n\nNotice text:\n" + text,
+        null, false, people(body.get("people")), text);
   }
 
   // Reused by Google sync: extract a draft from plain text (email/event),
@@ -163,7 +167,7 @@ public class ExtractionController {
         : "";
     ResponseEntity<Map<String, Object>> res =
         extract(prompt(body, "the notice text below") + extra
-            + "\n\nNotice text:\n" + text, null, background);
+            + "\n\nNotice text:\n" + text, null, background, people, text);
     return res.getStatusCode().is2xxSuccessful() ? res.getBody() : null;
   }
 
@@ -179,36 +183,57 @@ public class ExtractionController {
         + "Family members: " + peopleList + ".\n"
         + "Reply with ONLY a JSON object, no markdown, no explanation, with exactly these fields:\n"
         + "{\n"
-        + "  \"title\": \"short item title\",\n"
-        + "  \"person\": \"one of the family members above\",\n"
+        + "  \"title\": \"exact event/item name as printed, including names\",\n"
+        + "  \"person\": \"one of the family members above, or Everyone\",\n"
+        + "  \"hosts\": \"host/organizer names exactly as printed, or \\\"\\\"\",\n"
         + "  \"category\": \"school|appointment|bill|coupon|signup|event|shopping|other\",\n"
         + "  \"date\": \"yyyy-mm-dd, or \\\"\\\" for shopping with no buy-by date\",\n"
         + "  \"time\": \"HH:mm in 24h, or \\\"\\\" if none\",\n"
         + "  \"location\": \"place, or \\\"\\\"\",\n"
         + "  \"amount\": \"money amount like $42.50, or \\\"\\\"\",\n"
         + "  \"actionNeeded\": \"what the parent must do, or \\\"\\\"\",\n"
-        + "  \"sourceText\": \"the exact relevant line from the notice\",\n"
+        + "  \"sourceText\": \"exact title line | date/time line | invited-by line\",\n"
         + "  \"confidence\": 0.0\n"
         + "}\n"
-        + "Person rules: set person to a named family member ONLY if that "
-        + "member is explicitly named or directly addressed in the notice. "
-        + "Invites and events for the whole family, and notices naming no "
-        + "family member, are person=\"Everyone\". Hosts/organizers named on "
-        + "an invite are not family members. Never guess a child or default "
-        + "to any one person.\n"
+        + "Title rules: copy the exact proper name/headline as printed, "
+        + "especially the largest or quoted words on an invite. Keep every "
+        + "name in it: a headline like \"Ayyappa Mandala Kaala Bhajan\" is "
+        + "the title, never just \"Bhajan\" or \"Event\"; \"Maya's Birthday "
+        + "Party\" is the title, never just \"Birthday Party\". Do not "
+        + "shorten, translate, or replace a printed event name with a "
+        + "generic word. Only invent a short title when no name is printed.\n"
+        + "Person rules: scan the title/headline first, then the whole "
+        + "notice. If a family member is named in the title, as the guest "
+        + "of honor, or as the student/patient/child the item is for "
+        + "(including possessives like \"Maya's\"), person is that member. "
+        + "Invites for the whole family, and notices naming no family "
+        + "member as the subject, are person=\"Everyone\". Never guess a "
+        + "child or default to any one person.\n"
+        + "Hosts rules: hosts is separate from person. Copy the full "
+        + "names after \"Invited by\", \"Hosted by\", \"Organized by\", or "
+        + "\"Presented by\" exactly (for example hosts=\"Thiru and "
+        + "Anuradha Yennagiri\"), even when they are not family members. "
+        + "Hosts alone never make person that host; a family invite with "
+        + "only hosts named is still person=\"Everyone\". If no host is "
+        + "printed, hosts=\"\".\n"
+        + "sourceText must include the exact lines proving the title, "
+        + "date/time, and hosts, separated by \" | \" — do not return only "
+        + "the date line and drop the event/host names.\n"
         + "Category rules: use \"event\" for invites, parties, bhajan, "
         + "celebrations and other gatherings to attend. Use \"shopping\" "
         + "when something needs buying (groceries, household items, "
         + "\"ran out of\", \"add X to the shopping list\"); for shopping, "
         + "title is the item name (with quantity if said, e.g. \"Milk x 2\"), "
-        + "actionNeeded is \"Buy\", and date is \"\" unless a buy-by date "
-        + "is explicitly given. For a voice command, ignore filler like "
-        + "\"add\" / \"remind me\" and extract the actual item and date/time. "
-        + "Spoken events count too: \"Bhajan Saturday 6:30pm\" is "
-        + "category=\"event\", person=\"Everyone\", title=\"Bhajan\", "
-        + "date=that Saturday, time=\"18:30\". \"Dentist Dec 22 12:20\" "
-        + "is category=\"appointment\".\n"
+        + "hosts=\"\", actionNeeded is \"Buy\", and date is \"\" unless a "
+        + "buy-by date is explicitly given. For a voice command, ignore "
+        + "filler like \"add\" / \"remind me\" and extract the actual item "
+        + "and date/time. Spoken events count too: \"Bhajan Saturday "
+        + "6:30pm\" is category=\"event\", person=\"Everyone\", "
+        + "title=\"Bhajan\", date=that Saturday, time=\"18:30\". \"Dentist "
+        + "Dec 22 12:20\" is category=\"appointment\".\n"
         + "confidence is a number from 0 to 1 for how sure you are overall. "
+        + "A clearly printed exact title plus date is at least 0.85, even "
+        + "when person is Everyone and the hosts are not family members. "
         + "If there is no clear date (and it is not shopping), still return "
         + "the JSON with your best guess and a low confidence.";
   }
@@ -227,6 +252,7 @@ public class ExtractionController {
         + "{\n"
         + "  \"title\": \"item name, with quantity/size if visible (e.g. Milk 1 gallon)\",\n"
         + "  \"person\": \"Everyone\",\n"
+        + "  \"hosts\": \"\",\n"
         + "  \"category\": \"shopping\",\n"
         + "  \"date\": \"\",\n"
         + "  \"time\": \"\",\n"
@@ -249,7 +275,8 @@ public class ExtractionController {
   }
 
   private ResponseEntity<Map<String, Object>> extract(
-      String prompt, ObjectNode imagePart, boolean background) {
+      String prompt, ObjectNode imagePart, boolean background,
+      List<String> people, String sourceHint) {
     if (background && backgroundMustYield(System.currentTimeMillis())) {
       return error(HttpStatus.SERVICE_UNAVAILABLE,
           messageForReason("busy"), "busy", true);
@@ -259,7 +286,7 @@ public class ExtractionController {
       LAST_USER_EXTRACT_AT.set(System.currentTimeMillis());
     }
     try {
-      return extractNow(prompt, imagePart, background);
+      return extractNow(prompt, imagePart, background, people, sourceHint);
     } finally {
       if (!background) {
         USER_EXTRACTS_IN_FLIGHT.decrementAndGet();
@@ -269,7 +296,8 @@ public class ExtractionController {
   }
 
   private ResponseEntity<Map<String, Object>> extractNow(
-      String prompt, ObjectNode imagePart, boolean background) {
+      String prompt, ObjectNode imagePart, boolean background,
+      List<String> people, String sourceHint) {
     if (apiKey == null || apiKey.isBlank()) {
       log.warn("GEMINI_API_KEY is not set; AI extraction unavailable");
       return error(HttpStatus.SERVICE_UNAVAILABLE,
@@ -325,7 +353,7 @@ public class ExtractionController {
               .build();
           HttpResponse<String> res = http.send(req, HttpResponse.BodyHandlers.ofString());
           if (res.statusCode() == 200) {
-            Map<String, Object> draft = parseDraft(responseText(res.body()));
+            Map<String, Object> draft = parseDraft(responseText(res.body()), people, sourceHint);
             if (draft != null) {
               draft.put("needsConfirm", true);
               return ResponseEntity.ok(draft);
@@ -420,7 +448,8 @@ public class ExtractionController {
   // Parse the model's JSON (tolerating code fences / surrounding prose)
   // and normalize to exactly the fields the frontend expects.
   @SuppressWarnings("unchecked")
-  private Map<String, Object> parseDraft(String text) {
+  private Map<String, Object> parseDraft(String text, List<String> people,
+                                         String sourceHint) {
     if (text == null) return null;
     String cleaned = text.trim()
         .replaceAll("(?s)^```(?:json)?\\s*", "")
@@ -441,10 +470,361 @@ public class ExtractionController {
           draft.put(field, value == null ? "" : String.valueOf(value).trim());
         }
       }
-      return draft;
+      return normalizeDraft(draft, people, sourceHint);
     } catch (Exception e) {
       return null;
     }
+  }
+
+
+  // Deterministic backstop behind the prompt. Invites kept coming back
+  // with the names dropped: title="Bhajan"/"Event" instead of the exact
+  // printed headline, hosts missing, and person="Everyone" even when
+  // the event was named for a family member — so the board showed a
+  // generic event and moderate confidence blocked auto-save. Recover
+  // title/hosts/person from the exact source lines (and, for pasted /
+  // synced text, the notice itself) before the draft reaches the phone.
+  static Map<String, Object> normalizeDraft(Map<String, Object> draft,
+                                            List<String> people,
+                                            String sourceHint) {
+    String sourceText = str(draft.get("sourceText"));
+    String haystack = (sourceText + "\n" + str(sourceHint)).trim();
+
+    String hosts = cleanHosts(str(draft.get("hosts")));
+    if (hosts.isBlank()) hosts = recoverHosts(haystack);
+    draft.put("hosts", hosts);
+
+    String title = recoverTitle(cleanTitle(str(draft.get("title"))), haystack);
+    draft.put("title", title);
+
+    draft.put("person", resolvePerson(str(draft.get("person")), title,
+        haystack, hosts, people));
+
+    String category = str(draft.get("category")).toLowerCase(Locale.ROOT);
+    if (!hosts.isBlank() && (category.isBlank() || "other".equals(category))) {
+      category = "event";
+    }
+    draft.put("category", category);
+
+    String date = normalizeDate(str(draft.get("date")));
+    draft.put("date", date);
+    String time = normalizeTime(str(draft.get("time")));
+    if (time.isBlank() && str(draft.get("date")).length() >= 16) {
+      time = normalizeTime(str(draft.get("date")).substring(11, 16));
+    }
+    draft.put("time", time);
+
+    // Keep the names with the item: source text shows the exact title
+    // and who hosted, even if the model returned only a date line.
+    List<String> parts = new ArrayList<>();
+    if (!title.isBlank() && !containsIgnoreCase(sourceText, title)) {
+      parts.add(title);
+    }
+    if (!sourceText.isBlank()) parts.add(sourceText);
+    if (!hosts.isBlank() && !containsIgnoreCase(sourceText, hosts)) {
+      parts.add("Hosted by " + hosts);
+    }
+    String enriched = String.join(" | ", parts);
+    draft.put("sourceText",
+        enriched.length() > 900 ? enriched.substring(0, 900).trim() : enriched);
+
+    double confidence = draft.get("confidence") instanceof Number n
+        ? n.doubleValue() : 0.0;
+    confidence = Math.max(0.0, Math.min(1.0, confidence));
+    if (!title.isBlank() && !isGenericTitle(title) && isValidDate(date)) {
+      int evidence = 0;
+      if (!time.isBlank()) evidence++;
+      if (!str(draft.get("location")).isBlank()) evidence++;
+      if (!hosts.isBlank()) evidence++;
+      if (containsIgnoreCase(haystack, title)) evidence++;
+      // A clear printed name + date should auto-save on upload, not
+      // sit in confirm because the model hedged its confidence.
+      confidence = Math.max(confidence, evidence >= 2 ? 0.75 : 0.55);
+    }
+    draft.put("confidence", confidence);
+    return draft;
+  }
+
+  private static String recoverTitle(String title, String haystack) {
+    if (haystack == null || haystack.isBlank()) return title;
+    String quoted = quotedTitle(title, haystack);
+    if (!quoted.isBlank()) return quoted;
+    String expanded = expandTitleSuffix(title, haystack);
+    if (!expanded.isBlank()) return expanded;
+    if (!title.isBlank() && !isGenericTitle(title)) return title;
+    String invited = invitedTitle(haystack);
+    if (!invited.isBlank()) return invited;
+    String phrase = eventPhrase(haystack);
+    if (!phrase.isBlank()) return phrase;
+    String line = lineTitle(haystack);
+    return line.isBlank() ? title : line;
+  }
+
+  private static String quotedTitle(String title, String haystack) {
+    Matcher m = Pattern.compile("[“\"]([^”\"]{3,90})[”\"]").matcher(haystack);
+    String best = "";
+    while (m.find()) {
+      String candidate = cleanTitle(m.group(1));
+      if (candidate.isBlank() || isGenericTitle(candidate)) continue;
+      boolean useful = title.isBlank() || isGenericTitle(title)
+          || containsIgnoreCase(candidate, title);
+      if (useful && candidate.length() > best.length()) best = candidate;
+    }
+    return best;
+  }
+
+  // "Bhajan" + source "… Ayyappa Mandala Kaala Bhajan …" -> full name.
+  // Walks back over capitalized/possessive words before the title.
+  private static String expandTitleSuffix(String title, String haystack) {
+    if (title.isBlank()) return "";
+    String lowerHay = haystack.toLowerCase(Locale.ROOT);
+    String lowerTitle = title.toLowerCase(Locale.ROOT);
+    String best = "";
+    int from = 0;
+    while (true) {
+      int idx = lowerHay.indexOf(lowerTitle, from);
+      if (idx < 0) break;
+      from = idx + lowerTitle.length();
+      String before = haystack.substring(0, idx).trim();
+      String[] tokens = before.isBlank() ? new String[0] : before.split("\\s+");
+      List<String> head = new ArrayList<>();
+      for (int i = tokens.length - 1; i >= 0 && head.size() < 7; i--) {
+        String token = tokens[i].replaceAll("^[“\"'([{]+|[”\"')\\]},:;]+$", "");
+        if (token.isBlank() || token.contains("|") || token.contains(":")) break;
+        String lower = token.toLowerCase(Locale.ROOT);
+        if (List.of("you", "join", "celebrate", "save", "please", "date",
+            "time", "venue", "location", "hosted", "invited", "subject",
+            "calendar").contains(lower)) break;
+        boolean connector = List.of("and", "of", "the", "&").contains(lower);
+        boolean proper = !token.isEmpty()
+            && Character.isUpperCase(token.charAt(0));
+        if (!proper && !connector) break;
+        head.add(0, token);
+      }
+      while (!head.isEmpty() && List.of("and", "of", "the", "&")
+          .contains(head.get(0).toLowerCase(Locale.ROOT))) {
+        head.remove(0);
+      }
+      if (head.isEmpty()) continue;
+      String printedTitle = haystack.substring(idx, idx + title.length());
+      String candidate = cleanTitle(String.join(" ", head) + " " + printedTitle);
+      if (candidate.length() > title.length()
+          && candidate.length() > best.length()) {
+        best = candidate;
+      }
+    }
+    return best;
+  }
+
+  private static String invitedTitle(String haystack) {
+    Matcher m = Pattern.compile(
+        "(?i)(?:invited to|join us for|celebrate|event|title)\\s*[:\\-]?\\s*"
+            + "[“\"]?([^\\n|.;]{3,90})").matcher(haystack);
+    while (m.find()) {
+      String candidate = cleanTitle(m.group(1)
+          .replaceAll("(?i)\\s+on\\s+(january|february|march|april|may|june|"
+              + "july|august|september|october|november|december|\\d).*$", "")
+          .replaceAll("(?i)\\s+at\\s+\\d.*$", ""));
+      if (!candidate.isBlank() && !isGenericTitle(candidate)) return candidate;
+    }
+    return "";
+  }
+
+  private static String eventPhrase(String haystack) {
+    Matcher m = Pattern.compile(
+        "((?:[A-Z][A-Za-z'’.-]*\\s+){1,7}(?:Bhajan|Party|Wedding|Reception|"
+            + "Celebration|Festival|Ceremony|Shower|Graduation|Recital|"
+            + "Tournament|Appointment))\\b").matcher(haystack);
+    String best = "";
+    while (m.find()) {
+      String candidate = cleanTitle(m.group(1));
+      if (!isGenericTitle(candidate) && candidate.length() > best.length()) {
+        best = candidate;
+      }
+    }
+    return best;
+  }
+
+  private static String lineTitle(String haystack) {
+    for (String rawLine : haystack.split("[\\r\\n|]+")) {
+      String line = rawLine.trim();
+      String lower = line.toLowerCase(Locale.ROOT);
+      if (lower.startsWith("subject:")) line = line.substring(8).trim();
+      else if (lower.startsWith("calendar event:")) line = line.substring(15).trim();
+      lower = line.toLowerCase(Locale.ROOT);
+      if (line.length() < 3 || line.length() > 90) continue;
+      if (lower.matches("^(date|time|venue|location|host|hosts|hosted by|"
+          + "invited by|organized by|presented by|rsvp|from|to|hi|hello|"
+          + "dear|you are|join us|please|starts|prasadam)\\b.*")) continue;
+      if (lower.matches(".*\\d{1,2}:\\d{2}.*")) continue;
+      if (lower.matches(".*\\b(january|february|march|april|may|june|july|"
+          + "august|september|october|november|december)\\s+\\d{1,2}.*")) continue;
+      String candidate = cleanTitle(line);
+      if (!candidate.isBlank() && !isGenericTitle(candidate)
+          && candidate.split("\\s+").length <= 12) {
+        return candidate;
+      }
+    }
+    return "";
+  }
+
+  private static String recoverHosts(String haystack) {
+    Matcher m = Pattern.compile(
+        "(?i)\\b(?:invited by|hosted by|organized by|organised by|"
+            + "presented by|hosts?)\\s*[:\\-]?\\s*([^\\n|.;]+)")
+        .matcher(haystack == null ? "" : haystack);
+    while (m.find()) {
+      String hosts = cleanHosts(m.group(1));
+      if (!hosts.isBlank()) return hosts;
+    }
+    return "";
+  }
+
+  private static String cleanHosts(String raw) {
+    String hosts = str(raw)
+        .replaceAll("(?i)\\s+(on|at|venue|date|time|rsvp|please)\\b.*$", "")
+        .replaceAll("\\s+", " ")
+        .replaceAll("[,.;:]+$", "")
+        .trim();
+    if (hosts.length() > 180) hosts = hosts.substring(0, 180).trim();
+    return hosts.matches(".*[A-Za-z].*") ? hosts : "";
+  }
+
+  private static String resolvePerson(String modelPerson, String title,
+                                      String haystack, String hosts,
+                                      List<String> people) {
+    List<String> members = new ArrayList<>();
+    if (people != null) {
+      for (String name : people) {
+        if (name != null && !name.isBlank()
+            && !"Everyone".equalsIgnoreCase(name.trim())) {
+          members.add(name.trim());
+        }
+      }
+    }
+    if (members.isEmpty()) return "Everyone";
+    // The subject named in the event title wins over hosts/guests.
+    for (String name : members) {
+      if (memberIn(title, name)) return name;
+    }
+    String withoutHosts = removeHostClause(haystack, hosts);
+    for (String name : members) {
+      Pattern explicit = Pattern.compile(
+          "(?i)\\b(?:for|student|patient|child|honoree|guest of honor)"
+              + "\\s*[:\\-]?\\s*" + Pattern.quote(name)
+              + "(?:'s|’s)?(?![A-Za-z])");
+      Pattern possessiveEvent = Pattern.compile(
+          "(?i)(?<![A-Za-z])" + Pattern.quote(name)
+              + "(?:'s|’s)\\s+(?:birthday|party|appointment|recital|game|"
+              + "graduation|shower|wedding|celebration|class|school|teacher|grade|team|practice|lesson)\\b");
+      if (explicit.matcher(withoutHosts).find()
+          || possessiveEvent.matcher(withoutHosts).find()) {
+        return name;
+      }
+    }
+    List<String> mentioned = new ArrayList<>();
+    for (String name : members) {
+      if (memberIn(withoutHosts, name)) mentioned.add(name);
+    }
+    String model = str(modelPerson);
+    for (String name : members) {
+      if (name.equalsIgnoreCase(model)) {
+        // Model picked a host while the notice is clearly about one
+        // other member: trust the notice.
+        if (mentioned.size() == 1 && !mentioned.contains(name)
+            && memberIn(hosts, name)) {
+          return mentioned.get(0);
+        }
+        return name;
+      }
+    }
+    return mentioned.size() == 1 ? mentioned.get(0) : "Everyone";
+  }
+
+  private static boolean memberIn(String text, String name) {
+    if (text == null || text.isBlank() || name == null || name.isBlank()) {
+      return false;
+    }
+    return Pattern.compile("(?i)(?<![A-Za-z])" + Pattern.quote(name.trim())
+        + "(?:'s|’s)?(?![A-Za-z])").matcher(text).find();
+  }
+
+  private static String removeHostClause(String haystack, String hosts) {
+    String text = haystack == null ? "" : haystack;
+    text = text.replaceAll(
+        "(?i)\\b(?:invited by|hosted by|organized by|organised by|"
+            + "presented by|hosts?)\\s*[:\\-]?\\s*[^\\n|.;]*", " ");
+    if (hosts != null && !hosts.isBlank()) {
+      text = Pattern.compile(Pattern.quote(hosts), Pattern.CASE_INSENSITIVE)
+          .matcher(text).replaceAll(" ");
+    }
+    return text;
+  }
+
+  private static String cleanTitle(String raw) {
+    String title = str(raw)
+        .replaceAll("\\s+", " ")
+        .replaceAll("^[“\"']+|[”\"']+$", "")
+        .replaceAll("[.,;:]+$", "")
+        .trim();
+    return title.length() > 180 ? title.substring(0, 180).trim() : title;
+  }
+
+  private static boolean isGenericTitle(String title) {
+    String normalized = cleanTitle(title).toLowerCase(Locale.ROOT)
+        .replaceAll("[^a-z ]", " ").replaceAll("\\s+", " ").trim();
+    return List.of("", "event", "events", "invitation", "invite", "party",
+        "bhajan", "celebration", "gathering", "function", "program",
+        "programme", "reminder", "notice", "you are invited",
+        "youre invited", "join us", "save the date", "birthday",
+        "wedding", "reception", "meeting", "appointment")
+        .contains(normalized);
+  }
+
+  private static String normalizeDate(String raw) {
+    String date = str(raw);
+    if (date.matches("^\\d{4}-\\d{2}-\\d{2}.*")) return date.substring(0, 10);
+    String[] patterns = {"MMMM d, yyyy", "MMMM d yyyy", "MMM d, yyyy",
+        "MM/dd/yyyy", "M/d/yyyy"};
+    for (String pattern : patterns) {
+      try {
+        return LocalDate.parse(date.replaceAll("(?i)(\\d)(st|nd|rd|th)\\b", "$1"),
+            java.time.format.DateTimeFormatter.ofPattern(pattern, Locale.US))
+            .toString();
+      } catch (Exception ignored) {
+        // Try the next printed-date shape.
+      }
+    }
+    return date;
+  }
+
+  private static boolean isValidDate(String date) {
+    try {
+      LocalDate.parse(date);
+      return true;
+    } catch (Exception e) {
+      return false;
+    }
+  }
+
+  private static String normalizeTime(String raw) {
+    String time = str(raw).toUpperCase(Locale.ROOT);
+    Matcher m = Pattern.compile("^(\\d{1,2})(?::(\\d{2}))?(?::\\d{2})?\\s*(AM|PM)?$")
+        .matcher(time);
+    if (!m.matches()) return "";
+    int hour = Integer.parseInt(m.group(1));
+    int minute = m.group(2) == null ? 0 : Integer.parseInt(m.group(2));
+    String ampm = m.group(3);
+    if ("PM".equals(ampm) && hour < 12) hour += 12;
+    if ("AM".equals(ampm) && hour == 12) hour = 0;
+    if (hour > 23 || minute > 59) return "";
+    return String.format(Locale.ROOT, "%02d:%02d", hour, minute);
+  }
+
+  private static boolean containsIgnoreCase(String text, String needle) {
+    return text != null && needle != null && !needle.isBlank()
+        && text.toLowerCase(Locale.ROOT)
+            .contains(needle.toLowerCase(Locale.ROOT));
   }
 
   private static List<String> people(Object raw) {

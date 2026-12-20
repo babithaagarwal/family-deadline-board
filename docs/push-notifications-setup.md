@@ -1,6 +1,7 @@
 # Push notifications setup (VAPID)
 
-Phone/browser pop-up reminders, day before + morning of, alongside the
+Phone/browser pop-up reminders, day before + 30 minutes before
+(morning of when no time is set), alongside the
 email reminders. Each family member enables them on their own phone:
 **⚙️ Settings → 🔔 Enable phone notifications**.
 
@@ -43,7 +44,8 @@ you have a reason.
   to `POST /api/push/subscribe` (upsert by endpoint, keyed by family).
 - `POST /api/push/unsubscribe` removes a device by endpoint.
 - `ReminderService` sends push to every subscribed device on the
-  family board at the same day-before / morning-of moments as email;
+  family board at the same day-before / 30-minutes-before moments as
+  email (checked every minute so the last one lands on time);
   an item counts as reminded when at least one channel accepts.
 - Dead subscriptions (push service returns 404/410) are deleted
   automatically.
