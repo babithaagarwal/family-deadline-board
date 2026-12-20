@@ -475,3 +475,5 @@ label.routine-reminder-toggle input{width:auto;min-height:0;padding:0}
 .routine-add .check-days{margin:0}
 .routine-add button.primary.wide{margin-top:0}
 .routine-note{margin:0}
+
+.tobuy-head-actions{display:inline-flex;align-items:center;gap:6px}.tobuy-arrow{background:none;border:0;font-size:16px;line-height:1;padding:6px 8px;cursor:pointer;color:#1f2933}
