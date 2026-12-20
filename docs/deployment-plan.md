@@ -11,7 +11,7 @@ members with a code. Each family's data is separate.
 - Images: object storage (GCS/S3), deletable, auto-delete option
 - AI extraction: vision LLM API, server-side only, key never in frontend
 - Auth: email magic link or Google sign-in; family invite code/link
-- Notifications: web push + email fallback (day-before + morning-of)
+- Notifications: web push + email fallback (day-before + 30 minutes before)
 
 ## Build order
 1. Repo + CI: GitHub repo under babithaagarwal, README, .gitignore
