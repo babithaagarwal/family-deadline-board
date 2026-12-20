@@ -35,6 +35,9 @@ whole family by default, school-first, and simple enough to open for
    an event named for a member (e.g. "Aarushi's Birthday Party")
    belongs to and is assigned to that member.
 6. Assign an owner. Reminders default to day-before + 30 minutes before (morning-of when no time is set).
+7. Tap an event's 📍 location (board card, item detail, or sync
+   cards) to open it in Google Maps — a plain venue/address becomes
+   a Maps search, a pasted Maps link is used as-is.
 
 > Keep your family code safe: in v1 the code is the login. Add a recovery
 > email when creating the board and a forgotten code can be emailed back
@@ -74,7 +77,7 @@ whole family by default, school-first, and simple enough to open for
   and when only one is connected home shows e.g. "✓ Calendar
   connected" plus a Connect Gmail button). Sync now is the
   manual check; both auto-save dates and reminders from the ticked sources
-  (Gmail: last 30 days, meaningful only; already-extracted message ids are remembered and skipped, at most 10 new messages extract per sync and hourly sync yields AI quota to photo reads, so snapping an invite is never starved by the inbox; Calendar events parse directly with no AI call — bills/payment due, school deadlines/forms, appointments, RSVP/sign-ups, deliveries needing action, real coupons only (40%+ or dollar-value cash/rewards with expiry), real applied-job interviews/action-required with company + date; sales/promos/newsletters/holiday notes, job alerts/opportunities, build/deployment/GitHub/Render mail and trade confirmations skipped and existing such clutter auto-deleted any date, strictly today/future dates, past synced items auto-delete daily, per-source found/kept/skipped logged server-side and last-sync added/skipped shown in Settings;
+  (Gmail: last 30 days, meaningful only; already-extracted message ids are remembered and skipped, at most 10 new messages extract per sync and hourly sync yields AI quota to photo reads, so snapping an invite is never starved by the inbox; Calendar events parse directly with no AI call — bills/payment due, school deadlines/forms, appointments, RSVP/sign-ups, deliveries needing action, real coupons only (earned dollar cash/rewards like Kohl's Cash — kept with a check-by date when the email states no expiry — or a coupon/code 40%+ / $-off with expiry; store-credit promos such as Fabletics skipped and auto-deleted), real applied-job interviews/action-required with company + date; sales/promos/newsletters/holiday notes, job alerts/opportunities, build/deployment/GitHub/Render mail and trade confirmations skipped and existing such clutter auto-deleted any date, strictly today/future dates, past synced items auto-delete daily, per-source found/kept/skipped logged server-side and last-sync added/skipped shown in Settings;
   Calendar: all upcoming events in the next 365 days, paginated) that
   have a title + valid date (duplicates already on the board skipped,
   "Added ✓" list with Undo per item); items missing a title or date
