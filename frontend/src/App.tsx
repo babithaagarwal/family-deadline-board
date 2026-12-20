@@ -912,6 +912,7 @@ export default function App() {
   });
   const orderedMembers = orderMembers(members, familyName);
   const PEOPLE: Person[] = [...orderedMembers, "Everyone"];
+  const [startTab, setStartTab] = useState<"create" | "login">("create");
   const [startName, setStartName] = useState("");
   const [startMembers, setStartMembers] = useState<string[]>(["", ""]);
   const [memberEdits, setMemberEdits] = useState<{ original: string; name: string }[]>([]);
@@ -2429,65 +2430,77 @@ export default function App() {
         <header className="topbar">
           <div>
             <h1>SnapNudge</h1>
-            <p className="subtitle">Snap a notice, get a gentle nudge. One shared board for the whole family — dates and reminders sorted by person.</p>
+            <p className="subtitle">Snap a notice, get a gentle nudge — one shared family board.</p>
           </div>
         </header>
         <InstallBanner />
-        <section className="start-card how-card">
-          <h2>How SnapNudge works</h2>
+        <details className="collapse-card">
+          <summary>✨ What SnapNudge does</summary>
           <HowItWorks />
-        </section>
-        <section className="start-card">
-          <h2>Create your family board</h2>
-          <label>Family name
-            <input value={startName} onChange={e => setStartName(e.target.value)}
-              placeholder="e.g. Agarwal family" disabled={startBusy} />
-          </label>
-          <p className="note">Who is this board for? Add each family member — items get sorted by person.</p>
-          {startMembers.map((member, i) => (
-            <div className="row member-row" key={i}>
-              <input value={member} maxLength={40} disabled={startBusy}
-                placeholder={i === 0 ? "Your name" : "Family member name"}
-                aria-label={`Family member ${i + 1}`}
-                onChange={e => setStartMembers(prev =>
-                  prev.map((m, j) => (j === i ? e.target.value : m)))} />
-              {startMembers.length > 1 && (
-                <button type="button" className="member-remove" disabled={startBusy}
-                  aria-label={`Remove member ${i + 1}`}
-                  onClick={() => setStartMembers(prev => prev.filter((_, j) => j !== i))}>
-                  Remove
+        </details>
+        <section className="start-card start-auth">
+          <div className="start-tabs" role="tablist" aria-label="Create or log in">
+            <button type="button" role="tab" aria-selected={startTab === "create"}
+              className={startTab === "create" ? "active" : ""} disabled={startBusy}
+              onClick={() => setStartTab("create")}>Create board</button>
+            <button type="button" role="tab" aria-selected={startTab === "login"}
+              className={startTab === "login" ? "active" : ""} disabled={startBusy}
+              onClick={() => setStartTab("login")}>Log in</button>
+          </div>
+          {startTab === "create" ? (
+            <>
+              <label>Family name
+                <input value={startName} onChange={e => setStartName(e.target.value)}
+                  placeholder="e.g. Agarwal family" disabled={startBusy} />
+              </label>
+              <p className="note start-note">Family members — items get sorted by person.</p>
+              {startMembers.map((member, i) => (
+                <div className="row member-row" key={i}>
+                  <input value={member} maxLength={40} disabled={startBusy}
+                    placeholder={i === 0 ? "Your name" : "Family member name"}
+                    aria-label={`Family member ${i + 1}`}
+                    onChange={e => setStartMembers(prev =>
+                      prev.map((m, j) => (j === i ? e.target.value : m)))} />
+                  {startMembers.length > 1 && (
+                    <button type="button" className="member-remove" disabled={startBusy}
+                      aria-label={`Remove member ${i + 1}`}
+                      onClick={() => setStartMembers(prev => prev.filter((_, j) => j !== i))}>
+                      Remove
+                    </button>
+                  )}
+                </div>
+              ))}
+              {startMembers.length < 12 && (
+                <button type="button" className="link" disabled={startBusy}
+                  onClick={() => setStartMembers(prev => [...prev, ""])}>
+                  + Add member
                 </button>
               )}
-            </div>
-          ))}
-          {startMembers.length < 12 && (
-            <button type="button" className="link" disabled={startBusy}
-              onClick={() => setStartMembers(prev => [...prev, ""])}>
-              + Add member
-            </button>
+              <label>Recovery email <span className="note">(optional, for a forgotten code)</span>
+                <input type="email" value={startEmail} onChange={e => setStartEmail(e.target.value)}
+                  placeholder="you@example.com" disabled={startBusy} autoComplete="email" />
+              </label>
+              <button className="primary wide" disabled={startBusy} onClick={() => void handleCreateFamily()}>
+                {startBusy ? "Waking up the board…" : "Create family board"}
+              </button>
+            </>
+          ) : (
+            <>
+              <p className="note start-note">Use your family code — the same code you invite family with.</p>
+              <label>Invite code
+                <input value={startCode} onChange={e => setStartCode(e.target.value.toUpperCase())}
+                  placeholder="e.g. AB12CD34" disabled={startBusy} autoCapitalize="characters" />
+              </label>
+              <button className="primary wide" disabled={startBusy} onClick={() => void handleJoinFamily()}>
+                {startBusy ? "Waking up the board…" : "Log in with code"}
+              </button>
+            </>
           )}
-          <label>Recovery email <span className="note">(optional)</span>
-            <input type="email" value={startEmail} onChange={e => setStartEmail(e.target.value)}
-              placeholder="you@example.com" disabled={startBusy} autoComplete="email" />
-          </label>
-          <p className="note">We'll email your code here if you forget it.</p>
-          <button className="primary wide" disabled={startBusy} onClick={() => void handleCreateFamily()}>
-            {startBusy ? "Waking up the board…" : "Create family board"}
-          </button>
+          {startBusy && <p className="note">First connection can take up to a minute while the board wakes up.</p>}
+          {startError && <p className="error" role="alert">{startError}</p>}
         </section>
-        <section className="start-card">
-          <h2>Already have a family board?</h2>
-          <p className="note">Log in with your family code — same code you use to invite family members.</p>
-          <label>Invite code
-            <input value={startCode} onChange={e => setStartCode(e.target.value.toUpperCase())}
-              placeholder="e.g. AB12CD34" disabled={startBusy} autoCapitalize="characters" />
-          </label>
-          <button className="primary wide" disabled={startBusy} onClick={() => void handleJoinFamily()}>
-            {startBusy ? "Waking up the board…" : "Log in with code"}
-          </button>
-        </section>
-        <section className="start-card">
-          <h2>Forgot your code?</h2>
+        <details className="collapse-card">
+          <summary>Forgot your code?</summary>
           <p className="note">Enter the recovery email from when the board was created and we'll email the code to it.</p>
           <label>Recovery email
             <input type="email" value={recoverEmail} onChange={e => setRecoverEmail(e.target.value)}
@@ -2497,19 +2510,14 @@ export default function App() {
             {recoverBusy ? "Waking up the board…" : "Email me my code"}
           </button>
           {recoverMessage && <p className="note" role="status">{recoverMessage}</p>}
-        </section>
-        <p className="note privacy-start-link">
-          <a href="#privacy-terms">Privacy &amp; Terms</a>
-        </p>
+        </details>
         <PrivacyTermsCard id="privacy-terms" />
-        {startBusy && <p className="note">First connection can take up to a minute while the board wakes up.</p>}
-        {startError && <p className="error" role="alert">{startError}</p>}
         {toast && (
-        <div className="toast" role="status">
-          {toast}
-          {undoItemIds.length > 0 && <button className="toast-undo" onClick={() => void undoAutoSave()}>Undo</button>}
-        </div>
-      )}
+          <div className="toast" role="status">
+            {toast}
+            {undoItemIds.length > 0 && <button className="toast-undo" onClick={() => void undoAutoSave()}>Undo</button>}
+          </div>
+        )}
       </main>
     );
   }
