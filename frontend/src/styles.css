@@ -87,7 +87,6 @@ img, input, select, textarea, button { max-width: 100%; }
 
 /* How SnapNudge works + big friendly buttons */
 button.big-btn { padding: 14px 16px; font-size: 17px; font-weight: 700; border-radius: 14px; }
-.how-card h2 { margin-bottom: 12px; }
 .how-steps { display: flex; flex-direction: column; gap: 10px; }
 .how-step { display: flex; flex-direction: column; gap: 2px; background: #f7f8f9;
   border: 1px solid #e2e6ea; border-radius: 12px; padding: 10px 12px; }
@@ -448,8 +447,6 @@ button.nav-btn .nav-icon { font-size:16px; }
 
 /* Privacy & Terms (Settings + start screen) */
 .privacy-card h3 { margin: 6px 0 0; font-size: 13px; }
-.privacy-start-link { text-align: center; margin: 10px 0 0; }
-.privacy-start-link a { color: #14708c; font-weight: 600; }
 
 .tobuy-head-row{display:flex;justify-content:space-between;align-items:center;gap:8px}.tobuy-toggle{background:none;border:0;font-weight:700;font-size:14px;padding:2px 0;cursor:pointer;color:#1f2933}.tobuy-open{background:none;border:0;color:#14708c;font-weight:600;font-size:13px;cursor:pointer;padding:2px 0}
 
@@ -481,3 +478,12 @@ label.routine-reminder-toggle input{width:auto;min-height:0;padding:0}
 /* Event location: tap opens Google Maps */
 .location-link{color:#14708c;font-weight:600;text-decoration:none;overflow-wrap:anywhere}
 .location-link:active{text-decoration:underline}
+
+/* Simple start screen: collapsed benefits/forgot/privacy, Create/Log in tabs */
+.start-tabs{display:grid;grid-template-columns:1fr 1fr;gap:4px;background:#eef3f5;border-radius:10px;padding:4px;margin-bottom:10px}
+.start-tabs button{border:0;background:transparent;color:#5f6b76;font-weight:700;min-height:36px;padding:6px 4px;border-radius:8px}
+.start-tabs button.active{background:#fff;color:#14708c;box-shadow:0 1px 3px rgba(31,41,51,.14)}
+.start-auth{display:flex;flex-direction:column;gap:7px}
+.start-auth .note{margin:0}
+.start-auth button.link{align-self:flex-start}
+.start-auth .member-row{margin:0}
