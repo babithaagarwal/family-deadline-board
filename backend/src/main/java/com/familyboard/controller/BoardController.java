@@ -6,7 +6,7 @@ import com.familyboard.service.ReminderService;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
-import java.time.Instant;
+import java.time.*;
 import java.util.*;
 @RestController @RequestMapping("/api")
 public class BoardController {
@@ -257,6 +257,24 @@ public class BoardController {
     fam.recoveryEmail = normalizeEmail(body.get("email"));
     return withMembers(families.save(fam));
   }
+  // Edit the board / family name (Menu). Members, code and items stay.
+  @PatchMapping("/families/{familyId}") public ResponseEntity<?> renameFamily(
+      @PathVariable UUID familyId, @RequestBody Map<String,Object> body){
+    String name = normalizeFamilyName(body.get("name"));
+    if (name == null) {
+      return ResponseEntity.status(HttpStatus.BAD_REQUEST)
+          .body(Map.of("error", "Give the board a name"));
+    }
+    Family fam = families.findById(familyId).orElseThrow();
+    fam.name = name;
+    return ResponseEntity.ok(withMembers(families.save(fam)));
+  }
+  static String normalizeFamilyName(Object raw){
+    if (raw == null) return null;
+    String name = String.valueOf(raw).trim().replaceAll("\\s+", " ");
+    if (name.isBlank()) return null;
+    return name.length() > 80 ? name.substring(0,80).trim() : name;
+  }
   @GetMapping("/families/{familyId}/items") public List<BoardItem> list(@PathVariable UUID familyId){
     reminders.cleanupPastClutter(familyId);
     return items.findByFamilyIdOrderByDateAscTimeAsc(familyId);
@@ -265,6 +283,87 @@ public class BoardController {
     item.familyId=familyId; item.assignedTo=normalizeAssignees(item.assignedTo);
     item.doneAt = item.done ? Instant.now() : null;
     return items.save(item);
+  }
+  // Full edit for a board or shopping item (title, person, category,
+  // date/time, place, amount, action, hosts, assignees). Keys absent
+  // from the body keep their value; explicit null/blank clears the
+  // optional fields, so a shopping item can drop its date. Done state,
+  // source and family never change here. Moving date/time re-arms the
+  // reminders so the new time gets its day-before + 30-min nudges.
+  @PatchMapping("/items/{id}") public ResponseEntity<?> update(
+      @PathVariable UUID id, @RequestBody Map<String,Object> body){
+    BoardItem item = items.findById(id).orElseThrow();
+    String error = applyItemEdit(item, body);
+    if (error != null) {
+      return ResponseEntity.status(HttpStatus.BAD_REQUEST)
+          .body(Map.of("error", error));
+    }
+    return ResponseEntity.ok(items.save(item));
+  }
+  static final Set<String> CATEGORIES = Set.of(
+      "school","appointment","bill","coupon","signup","event","shopping","other");
+  static String applyItemEdit(BoardItem item, Map<String,Object> body){
+    if (body.containsKey("title")) {
+      String title = clean(body.get("title"), 512);
+      if (title == null) return "Give it a title";
+      item.title = title;
+    }
+    if (body.containsKey("person")) {
+      String person = clean(body.get("person"), 40);
+      item.person = person == null ? "Everyone" : person;
+    }
+    if (body.containsKey("hosts")) item.hosts = clean(body.get("hosts"), 512);
+    if (body.containsKey("category")) {
+      String category = clean(body.get("category"), 40);
+      item.category = category != null
+          && CATEGORIES.contains(category.toLowerCase(Locale.ROOT))
+          ? category.toLowerCase(Locale.ROOT) : "other";
+    }
+    boolean whenChanged = false;
+    if (body.containsKey("date")) {
+      String raw = clean(body.get("date"), 10);
+      LocalDate date = null;
+      if (raw != null) {
+        try { date = LocalDate.parse(raw); }
+        catch (Exception e) { return "Pick a valid date"; }
+      }
+      if (date == null && !"shopping".equals(item.category)) {
+        return "Pick a date";
+      }
+      whenChanged |= !Objects.equals(date, item.date);
+      item.date = date;
+    }
+    if (body.containsKey("time")) {
+      String raw = clean(body.get("time"), 8);
+      LocalTime time = null;
+      if (raw != null) {
+        try { time = LocalTime.parse(raw.length() == 5 ? raw + ":00" : raw); }
+        catch (Exception e) { return "Pick a valid time"; }
+      }
+      whenChanged |= !Objects.equals(time, item.time);
+      item.time = time;
+    }
+    if (body.containsKey("location")) item.location = clean(body.get("location"), 255);
+    if (body.containsKey("amount")) item.amount = clean(body.get("amount"), 255);
+    if (body.containsKey("actionNeeded")) {
+      item.actionNeeded = clean(body.get("actionNeeded"), 255);
+    }
+    if (body.containsKey("assignedTo")) {
+      Object raw = body.get("assignedTo");
+      item.assignedTo = normalizeAssignees(raw == null ? null : String.valueOf(raw));
+    }
+    if (whenChanged) {
+      item.reminderDayBeforeSent = Boolean.FALSE;
+      item.reminderMorningSent = Boolean.FALSE;
+      item.reminderThirtyMinutesBeforeSent = Boolean.FALSE;
+    }
+    return null;
+  }
+  private static String clean(Object raw, int max){
+    if (raw == null) return null;
+    String value = String.valueOf(raw).trim().replaceAll("\\s+", " ");
+    if (value.isBlank()) return null;
+    return value.length() > max ? value.substring(0,max).trim() : value;
   }
   @PatchMapping("/items/{id}/assign") public BoardItem assign(@PathVariable UUID id,@RequestBody Map<String,String> body){
     BoardItem item=items.findById(id).orElseThrow(); item.assignedTo=normalizeAssignees(body.get("assignedTo")); return items.save(item);

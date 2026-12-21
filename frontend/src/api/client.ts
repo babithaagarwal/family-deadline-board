@@ -137,6 +137,14 @@ export function setRecoveryEmail(familyId: string, email: string): Promise<ApiFa
   });
 }
 
+// Rename the board / family (Menu). Code, members and items stay.
+export function updateFamilyName(familyId: string, name: string): Promise<ApiFamily> {
+  return request<ApiFamily>(`/families/${familyId}`, {
+    method: "PATCH",
+    body: JSON.stringify({ name: name.trim() }),
+  });
+}
+
 export function listItems(familyId: string): Promise<ApiBoardItem[]> {
   return request<ApiBoardItem[]>(`/families/${familyId}/items`);
 }
@@ -144,6 +152,16 @@ export function listItems(familyId: string): Promise<ApiBoardItem[]> {
 export function addItem(familyId: string, item: NewBoardItem): Promise<ApiBoardItem> {
   return request<ApiBoardItem>(`/families/${familyId}/items`, {
     method: "POST",
+    body: JSON.stringify(item),
+  });
+}
+
+// Full edit of a board/shopping item. Explicit empty strings clear
+// optional fields (date/time/hosts/place/amount/action) server-side.
+export type UpdateBoardItem = Omit<NewBoardItem, "done" | "sourceText" | "source">;
+export function updateItem(id: string, item: UpdateBoardItem): Promise<ApiBoardItem> {
+  return request<ApiBoardItem>(`/items/${id}`, {
+    method: "PATCH",
     body: JSON.stringify(item),
   });
 }
@@ -357,6 +375,14 @@ export function listRoutines(familyId: string): Promise<ApiRoutine[]> {
 export function addRoutine(familyId: string, routine: NewRoutine): Promise<ApiRoutine> {
   return request<ApiRoutine>(`/families/${familyId}/routines`, {
     method: "POST",
+    body: JSON.stringify(routine),
+  });
+}
+
+// Edit a routine; streak/last tick are preserved server-side.
+export function updateRoutine(id: string, routine: NewRoutine): Promise<ApiRoutine> {
+  return request<ApiRoutine>(`/routines/${id}`, {
+    method: "PATCH",
     body: JSON.stringify(routine),
   });
 }

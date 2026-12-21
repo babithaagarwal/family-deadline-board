@@ -34,24 +34,80 @@ public class RoutineController {
     }
     Routine r = new Routine();
     r.familyId = familyId;
-    r.title = title.length() > 80 ? title.substring(0,80).trim() : title;
-    String person = str(body.get("person"));
-    r.person = person.isBlank() ? "Everyone"
-        : person.length() > 40 ? person.substring(0,40).trim() : person;
-    String kind = str(body.get("kind")).toLowerCase(Locale.ROOT);
-    r.kind = KINDS.contains(kind) ? kind : "other";
-    r.schedule = "weekly".equalsIgnoreCase(str(body.get("schedule")))
-        ? "weekly" : "daily";
-    r.daysOfWeek = "weekly".equals(r.schedule)
-        ? normalizeDays(body.get("daysOfWeek")) : null;
-    if ("weekly".equals(r.schedule) && r.daysOfWeek == null) {
+    String error = applyRoutineEdit(r, body);
+    if (error != null) {
       return ResponseEntity.status(HttpStatus.BAD_REQUEST)
-          .body(Map.of("error", "Pick at least one day of the week"));
+          .body(Map.of("error", error));
     }
-    r.time = parseTime(str(body.get("time")));
-    r.reminder = !Boolean.FALSE.equals(body.get("reminder"));
     r.streak = 0;
     return ResponseEntity.ok(routines.save(r));
+  }
+
+  // Edit a routine (name, who, kind, schedule/days, time, reminder).
+  // Streak and last tick are history and never change here; a new
+  // schedule/time re-arms today's reminder at the new time.
+  @PatchMapping("/routines/{id}")
+  public ResponseEntity<?> update(@PathVariable UUID id,
+      @RequestBody Map<String,Object> body){
+    Routine r = routines.findById(id).orElseThrow();
+    String error = applyRoutineEdit(r, body);
+    if (error != null) {
+      return ResponseEntity.status(HttpStatus.BAD_REQUEST)
+          .body(Map.of("error", error));
+    }
+    return ResponseEntity.ok(routines.save(r));
+  }
+
+  // Shared create/edit field handling. Absent keys keep their value
+  // (edit); on create the model defaults fill the gaps.
+  static String applyRoutineEdit(Routine r, Map<String,Object> body){
+    if (body.containsKey("title")) {
+      String title = str(body.get("title"));
+      if (title.isBlank()) return "Give the routine a name";
+      r.title = title.length() > 80 ? title.substring(0,80).trim() : title;
+    }
+    if (body.containsKey("person")) {
+      String person = str(body.get("person"));
+      r.person = person.isBlank() ? "Everyone"
+          : person.length() > 40 ? person.substring(0,40).trim() : person;
+    }
+    if (body.containsKey("kind")) {
+      String kind = str(body.get("kind")).toLowerCase(Locale.ROOT);
+      r.kind = KINDS.contains(kind) ? kind : "other";
+    }
+    boolean whenChanged = false;
+    if (body.containsKey("schedule") || body.containsKey("daysOfWeek")) {
+      String schedule = body.containsKey("schedule")
+          ? ("weekly".equalsIgnoreCase(str(body.get("schedule")))
+              ? "weekly" : "daily")
+          : r.schedule;
+      String days = "weekly".equals(schedule)
+          ? normalizeDays(body.containsKey("daysOfWeek")
+              ? body.get("daysOfWeek") : r.daysOfWeek)
+          : null;
+      if ("weekly".equals(schedule) && days == null) {
+        return "Pick at least one day of the week";
+      }
+      whenChanged |= !Objects.equals(schedule, r.schedule)
+          || !Objects.equals(days, r.daysOfWeek);
+      r.schedule = schedule;
+      r.daysOfWeek = days;
+    }
+    if (body.containsKey("time")) {
+      LocalTime time = parseTime(str(body.get("time")));
+      whenChanged |= !Objects.equals(time, r.time);
+      r.time = time;
+    }
+    if (body.containsKey("reminder")) {
+      r.reminder = !Boolean.FALSE.equals(body.get("reminder"));
+    }
+    if (whenChanged) r.lastReminderDate = null;
+    // Create-path defaults when keys were absent.
+    if (r.person == null) r.person = "Everyone";
+    if (r.kind == null) r.kind = "other";
+    if (r.schedule == null) r.schedule = "daily";
+    if (r.reminder == null) r.reminder = Boolean.TRUE;
+    return null;
   }
 
   // Tick / untick for one scheduled day. The phone sends its local
