@@ -26,22 +26,24 @@ whole family by default, school-first, and simple enough to open for
    especially) auto-save straight to the board with an Undo toast.
    Anything less certain goes to a confirm screen with source text and
    editable fields, and saves only when you tap Save. Event names are
-   kept exactly as printed (never shortened to "Event"/"Bhajan"), and
+   kept exactly as printed (never shortened to "Event"/"Festival"), and
    a deterministic backstop recovers the exact title, hosts, and named
    person from the source lines if the model drops them.
 5. Invites/events naming no family member belong to **Everyone** (never
    guessed onto a child) and use the `event` category. Hosts
    ("Invited by …") are stored and shown separately from the person;
-   an event named for a member (e.g. "Aarushi's Birthday Party")
+   an event named for a member (for example, "Member Two's Birthday Party")
    belongs to and is assigned to that member.
 6. Assign an owner. Reminders default to day-before + 30 minutes before (morning-of when no time is set).
 7. Tap an event's 📍 location (board card, item detail, or sync
    cards) to open it in Google Maps — a plain venue/address becomes
    a Maps search, a pasted Maps link is used as-is.
 
-> Keep your family code safe: in v1 the code is the login. Add a recovery
-> email when creating the board and a forgotten code can be emailed back
-> (requires `RESEND_API_KEY` on the backend; see Roadmap).
+> Keep your family code safe: it is the login used to establish a device
+> session. After that, Spring Security requires the private access token
+> issued to that device; knowing a family id alone does not open a board.
+> Add a recovery email when creating the board and a forgotten code can be
+> emailed back (requires `RESEND_API_KEY` on the backend; see Roadmap).
 
 ## Features (v1)
 
@@ -83,7 +85,7 @@ whole family by default, school-first, and simple enough to open for
   and when only one is connected home shows e.g. "✓ Calendar
   connected" plus a Connect Gmail button). Sync now is the
   manual check; both auto-save dates and reminders from the ticked sources
-  (Gmail: last 30 days, meaningful only; already-extracted message ids are remembered and skipped, at most 10 new messages extract per sync and hourly sync yields AI quota to photo reads, so snapping an invite is never starved by the inbox; Calendar events parse directly with no AI call — bills/payment due, school deadlines/forms, appointments, RSVP/sign-ups, deliveries needing action, real coupons only (earned dollar cash/rewards like Kohl's Cash — kept with a check-by date when the email states no expiry — or a coupon/code 40%+ / $-off with expiry; store-credit promos such as Fabletics skipped and auto-deleted), real applied-job interviews/action-required with company + date; sales/promos/newsletters/holiday notes, job alerts/opportunities, build/deployment/GitHub/Render mail and trade confirmations skipped and existing such clutter auto-deleted any date, strictly today/future dates, past synced items auto-delete daily, per-source found/kept/skipped logged server-side and last-sync added/skipped shown in Settings;
+  (Gmail: last 30 days, meaningful only; already-extracted message ids are remembered and skipped, at most 10 new messages extract per sync and hourly sync yields AI quota to photo reads, so snapping an invite is never starved by the inbox; Calendar events parse directly with no AI call — bills/payment due, school deadlines/forms, appointments, RSVP/sign-ups, deliveries needing action, real coupons only (earned dollar cash/rewards — kept with a check-by date when the email states no expiry — or a coupon/code 40%+ / $-off with expiry; store-credit promos skipped and auto-deleted), real applied-job interviews/action-required with company + date; sales/promos/newsletters/holiday notes, job alerts/opportunities, build/deployment/GitHub/Render mail and trade confirmations skipped and existing such clutter auto-deleted any date, strictly today/future dates, past synced items auto-delete daily, per-source found/kept/skipped logged server-side and last-sync added/skipped shown in Settings;
   Calendar: all upcoming events in the next 365 days, paginated) that
   have a title + valid date (duplicates already on the board skipped,
   "Added ✓" list with Undo per item); items missing a title or date
@@ -134,22 +136,41 @@ whole family by default, school-first, and simple enough to open for
 ## Tech stack
 
 - **Frontend:** React + TypeScript PWA (installable, no app store), Vite
-- **Backend:** Java Spring Boot REST API
-- **Database:** PostgreSQL
+- **Backend:** Java 25 + Spring Boot 4.2.1 REST API, Spring Security, Jackson 3
+- **API contract:** contract-first OpenAPI 3.0.3 (Swagger) in `docs/openapi.yaml`,
+  served with Swagger UI at `/swagger-ui/index.html`
+- **Database:** PostgreSQL with Spring Data JPA / Hibernate
 - **Hosting:** Vercel (frontend), Render (backend + database), free tiers
 
 ## Architecture
 
 ![SnapNudge architecture diagram](docs/assets/snapnudge-architecture-diagram.png)
 
-Family devices open the React/TypeScript PWA hosted on Vercel. The PWA calls the Java Spring Boot REST API on Render, which stores shared family data in Render PostgreSQL and integrates with Google Gemini, read-only Gmail/Google Calendar APIs, Resend email, Web Push notifications, and Google Maps links. Voice is converted to text by the browser/device; only the transcript is sent for AI extraction.
+Family devices open the React/TypeScript PWA hosted on Vercel. The PWA calls the Java 25 / Spring Boot 4.2.1 REST API on Render, which stores shared family data in Render PostgreSQL and integrates with Google Gemini, read-only Gmail/Google Calendar APIs, Resend email, Web Push notifications, and Google Maps links. Voice is converted to text by the browser/device; only the transcript is sent for AI extraction.
+
+The backend uses a traditional layered Spring architecture:
+
+```text
+Controller -> Service -> Repository -> PostgreSQL
+     |           |
+   DTOs       business rules
+```
+
+Controllers handle HTTP only. Services own business rules and external
+integrations. Repositories are Spring Data JPA interfaces. DTOs cross
+the API boundary; JPA entities are not returned directly. Endpoint and
+DTO changes start in the contract-first OpenAPI file, then code and
+tests are updated to match. See `AGENTS.md` and `docs/spec/` for the
+working rules and product/architecture specifications.
 
 ## Repository structure
 
 ```
 frontend/   React PWA (src/App.tsx screens, src/api/client.ts API client)
-backend/    Spring Boot API (controller / model / repository / config)
-docs/       Deployment and sharing plan, privacy notes
+backend/    Java 25 / Spring Boot API
+            (controller / service / repository / dto / model / config)
+docs/       OpenAPI contract, specs, deployment and setup guides
+AGENTS.md   Public-repository and development rules for coding agents
 ```
 
 ## Run locally
@@ -180,7 +201,10 @@ The frontend talks to the live API by default; override with
 | POST | `/api/families` | Create family (`{name, members: [names], recoveryEmail?}` — at least one member), returns invite/login code + members |
 | GET | `/api/families/{familyId}` | Family + members (pre-members boards migrate names from their items/photos) |
 | PATCH | `/api/families/{familyId}/members` | Add/remove/rename members (`{members, renames}`; renames carry items/photos, removed → Everyone) |
-| GET | `/api/families/join/{code}` | Log in / join with family code |
+| GET | `/api/families/join/{code}` | Log in / join with family code; returns a device access token |
+| POST | `/api/families/{familyId}/invite-code/rotate` | Replace the family code if it was shared with the wrong person |
+| POST | `/api/families/recover` | Email a forgotten family code to the recovery address on file |
+| PATCH | `/api/families/{familyId}/recovery-email` | Set or clear the recovery email |
 | POST | `/api/families/{familyId}/home-handoff` | Mint one-time Home Screen handoff token (7-day expiry, hash stored) |
 | POST | `/api/home-handoff/redeem` | Redeem handoff token once → family (installed app opens board, no code) |
 | GET | `/api/families/{familyId}/items` | List board items |
@@ -192,9 +216,11 @@ The frontend talks to the live API by default; override with
 | DELETE | `/api/items/{id}` | Delete item |
 | POST | `/api/extract/photo` | AI extraction draft from photo/screenshot (Gemini) |
 | POST | `/api/extract/text` | AI extraction draft from pasted text (Gemini) |
-| GET | `/api/google/connect?familyId=&sources=gmail,calendar&member=` | Start Google OAuth for that board member (only the listed sources, read-only; each member connects their own account) |
+| POST | `/api/families/{familyId}/google/connect-link` | Create a one-time Google OAuth connect link for one member (authenticated) |
+| GET | `/api/google/connect?token=` | Consume the one-time link and start Google OAuth (only the selected sources, read-only; each member connects their own account) |
 | GET | `/api/google/callback` | OAuth callback; stores refresh token + granted sources on that member's connection server-side, redirects to `/?google=connected&familyId=…` so the app lands back on that board even across the old/new domains |
 | POST | `/api/families/{familyId}/google/sync` | Dates and reminders from every member connection's selected sources (`{sources:[...]}`, default granted; deduped across members; frontend auto-saves title+date items, with Undo) |
+| POST | `/api/families/{familyId}/google/sync-result` | Record how many items a phone sync added, overall and per connection |
 | POST | `/api/families/{familyId}/google/disconnect` | Disconnect one member's Google (`{connectionId}`; no body = everyone): revoke + delete that connection only |
 | GET | `/api/push/public-key` | VAPID public key for PushManager.subscribe (auto-generated + persisted in DB when env unset) |
 | POST | `/api/push/subscribe` | Save a device push subscription for a family (upsert by endpoint) |
@@ -204,7 +230,7 @@ The frontend talks to the live API by default; override with
 | PATCH | `/api/routines/{id}` | Edit routine (streak/last tick preserved; schedule/time change re-arms reminder) |
 | PATCH | `/api/routines/{id}/tick` | Tick/untick a routine for a day (`{date}` = phone's local today); updates streak |
 | DELETE | `/api/routines/{id}` | Delete routine |
-| POST | `/api/feedback` | Send a help/suggestion message to Babitha by email (`{message, name?, email?}`) |
+| POST | `/api/feedback` | Send a help/suggestion message to the server-configured `FEEDBACK_TO` address (`{message, name?, email?}`) |
 
 ## Privacy
 
@@ -236,7 +262,7 @@ The frontend talks to the live API by default; override with
 
 ## Roadmap
 
-- [x] Real AI photo extraction (Google Gemini `gemini-2.5-flash`, server-side; backend needs `GEMINI_API_KEY`. Photo + pasted text, auto-save when confident with Undo, confirm otherwise, manual fallback if AI is unavailable)
+- [x] Real AI photo extraction (Google Gemini Flash-Lite models, server-side; backend needs `GEMINI_API_KEY`. Photo + pasted text, auto-save when confident with Undo, confirm otherwise, manual fallback if AI is unavailable)
 - [x] Email recovery for forgotten family codes (code emailed via Resend; backend needs `RESEND_API_KEY`, optional `MAIL_FROM` with a verified sender domain). Email login still planned.
 - [x] Live Gmail + Google Calendar sync (read-only OAuth, connect once then hourly server-side sync with push notification on new items (works with the app closed) + silent auto-sync on app open throttled to 30 minutes, auto-save title+date items with duplicate skipping (Undo on manual/on-open sync), Add/Dismiss confirm for the rest, Disconnect in Settings; backend needs `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET`, setup in `docs/google-sync-setup.md`)
 - [x] Email reminders (day before + 30 minutes before a timed item, morning of when no time is set; emailed via Resend to the family recovery address; checked every minute, each reminder sent once)
@@ -264,5 +290,5 @@ The frontend talks to the live API by default; override with
 
 ## Status
 
-Deployed and verified end to end: create family → add item → assign →
-synced across reloads/phones. Built by Babitha Agarwal.
+Deployed end to end: create family → add item → assign → synced across
+reloads/phones.

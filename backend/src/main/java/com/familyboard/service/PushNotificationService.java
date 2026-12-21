@@ -40,13 +40,13 @@ public class PushNotificationService {
       VapidKeysRepository vapidKeys,
       @Value("${VAPID_PUBLIC_KEY:}") String publicKey,
       @Value("${VAPID_PRIVATE_KEY:}") String privateKey,
-      @Value("${VAPID_SUBJECT:mailto:lr.babitha@gmail.com}") String subject) {
+      @Value("${VAPID_SUBJECT:https://snapnudge.vercel.app}") String subject) {
     this.subscriptions = subscriptions;
     this.vapidKeys = vapidKeys;
     this.envPublicKey = publicKey == null ? "" : publicKey.trim();
     this.envPrivateKey = privateKey == null ? "" : privateKey.trim();
     this.subject = subject == null || subject.isBlank()
-        ? "mailto:lr.babitha@gmail.com" : subject.trim();
+        ? "https://snapnudge.vercel.app" : subject.trim();
   }
 
   public boolean isConfigured() {

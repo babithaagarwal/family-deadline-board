@@ -1,4 +1,4 @@
-package com.familyboard.controller;
+package com.familyboard.service;
 
 import com.familyboard.model.Family;
 import org.junit.jupiter.api.Test;
@@ -12,7 +12,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-class GoogleSyncQuotaTest {
+class GoogleSyncServiceTest {
 
   @Test
   void seenGmailIdsRoundTripAndCapDropsOldest() {
@@ -34,78 +34,79 @@ class GoogleSyncQuotaTest {
 
   @Test
   void calendarDraftParsesWithoutAi() {
-    Map<String, Object> draft = GoogleSyncController.calendarDraft(
+    Map<String, Object> draft = GoogleSyncService.calendarDraft(
         "Calendar event: Orthodontics appointment\n"
             + "Starts: 2026-12-22T12:20:00-06:00\n"
-            + "Location: Team Memphis Orthodontics\n\nAarushi checkup",
-        List.of("Babitha", "Aarushi", "Everyone"));
+            + "Location: Example Clinic\n\nMember Two checkup",
+        List.of("Member One", "Member Two", "Everyone"));
     assertEquals("Orthodontics appointment", draft.get("title"));
     assertEquals("2026-12-22", draft.get("date"));
     assertEquals("12:20", draft.get("time"));
-    assertEquals("Aarushi", draft.get("person"));
+    assertEquals("Member Two", draft.get("person"));
     assertEquals("event", draft.get("category"));
   }
 
   @Test
   void calendarDraftDefaultsEveryoneAndHandlesAllDay() {
-    Map<String, Object> draft = GoogleSyncController.calendarDraft(
-        "Calendar event: Ayyappa Bhajan\nStarts: 2026-12-25\nLocation: \n\n",
-        List.of("Babitha", "Everyone"));
+    Map<String, Object> draft = GoogleSyncService.calendarDraft(
+        "Calendar event: Community Festival\nStarts: 2026-12-25\nLocation: \n\n",
+        List.of("Member One", "Everyone"));
     assertEquals("Everyone", draft.get("person"));
     assertEquals("2026-12-25", draft.get("date"));
     assertEquals("", draft.get("time"));
-    assertNull(GoogleSyncController.calendarDraft("not a calendar event",
+    assertNull(GoogleSyncService.calendarDraft("not a calendar event",
         List.of("Everyone")));
-    assertNull(GoogleSyncController.calendarDraft(
+    assertNull(GoogleSyncService.calendarDraft(
         "Calendar event: \nStarts: 2026-12-25", List.of("Everyone")));
   }
 
   @Test
-  void kohlsCashWithNoExpiryIsKeptWithCheckByDate() {
-    // The real Dec 18 email: no expiry date anywhere in the body.
-    Map<String, Object> draft = GoogleSyncController.earnedCashDraft(
-        "Email subject: Nice work! Here's your Kohl's Cash.\n"
+  void earnedStoreCashWithNoExpiryIsKeptWithCheckByDate() {
+    // Earned-cash email with no expiry date anywhere in the body.
+    Map<String, Object> draft = GoogleSyncService.earnedCashDraft(
+        "Email subject: Nice work! Here's your store cash.\n"
             + "From: Kohl's <Kohls@t.kohls.com>\n"
             + "Date: Fri, 18 Dec 2026 15:28:03 -0600\n\n"
             + "Great job! You earned $15.00 Kohl's Cash on order #123.",
         "2026-12-20");
-    assertEquals("$15 Kohl's Cash", draft.get("title"));
+    assertTrue(String.valueOf(draft.get("title")).startsWith("$15 "));
+    assertTrue(String.valueOf(draft.get("title")).contains("Cash"));
     assertEquals("coupon", draft.get("category"));
     // Earned Dec 18 + 14 days, labelled check-by, not a fake expiry.
     assertEquals("2027-01-01", draft.get("date"));
     assertTrue(String.valueOf(draft.get("actionNeeded"))
         .contains("Check expiry"));
-    assertTrue(GoogleSyncController.meaningfulGmail(draft));
+    assertTrue(GoogleSyncService.meaningfulGmail(draft));
   }
 
   @Test
   void storeCreditPromosNeverCountAsCoupons() {
-    assertNull(GoogleSyncController.earnedCashDraft(
+    assertNull(GoogleSyncService.earnedCashDraft(
         "Date: Fri, 18 Dec 2026 15:28:03 -0600\n\n"
-            + "You earned $20 Fabletics store credit, use it soon!",
+            + "You earned $20 store credit, use it soon!",
         "2026-12-20"));
-    Map<String, Object> fabletics = Map.of(
-        "title", "Fabletics unused store credit $20",
+    Map<String, Object> storeCredit = Map.of(
+        "title", "Unused store credit $20",
         "category", "coupon", "date", "2026-12-31",
         "actionNeeded", "Use your credit before it expires",
         "sourceText", "$20 store credit expires Dec 31",
         "confidence", 0.9);
-    assertFalse(GoogleSyncController.meaningfulGmail(fabletics));
+    assertFalse(GoogleSyncService.meaningfulGmail(storeCredit));
   }
 
   @Test
   void percentSaleNeedsCodeAndExpiryToBeCoupon() {
     Map<String, Object> sale = Map.of(
-        "title", "Gap 70% off everything", "category", "coupon",
+        "title", "Example Store 70% off everything", "category", "coupon",
         "date", "2026-12-24", "actionNeeded", "",
         "sourceText", "70% off, expires Dec 24", "confidence", 0.9);
-    assertFalse(GoogleSyncController.meaningfulGmail(sale));
+    assertFalse(GoogleSyncService.meaningfulGmail(sale));
     Map<String, Object> code = Map.of(
-        "title", "Walgreens 50% off prints", "category", "coupon",
+        "title", "Example Store 50% off prints", "category", "coupon",
         "date", "2026-12-19", "actionNeeded", "",
         "sourceText", "50% off with code ASAP50, expires Dec 19",
         "confidence", 0.9);
-    assertTrue(GoogleSyncController.meaningfulGmail(code));
+    assertTrue(GoogleSyncService.meaningfulGmail(code));
   }
 
   @Test

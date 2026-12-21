@@ -194,9 +194,8 @@ public class ReminderService {
     // H&M/SHEIN/DICK'S sales included), as do job alerts/opportunities,
     // build/deployment/GitHub/Render mail, and trade confirmations:
     // synced items, plus legacy pre-source items with clutter wording.
-    // Real coupons only (earned dollar cash/rewards like Kohl's Cash,
-    // or a coupon/code with expiry; store-credit promos such as
-    // Fabletics are clutter), real applied-job interviews with
+    // Real coupons only (earned dollar cash/rewards,
+    // or a coupon/code with expiry; store-credit promos are clutter), real applied-job interviews with
     // company + date, and manual bills/appointments/school stay.
     List<BoardItem> candidates = new ArrayList<>(
         items.findBySourceIn(List.of("gmail", "calendar")));
@@ -258,7 +257,7 @@ public class ReminderService {
     return past.size();
   }
 
-  // Same real-coupons-only rule as GoogleSyncController: earned
+  // Same real-coupons-only rule as GoogleSyncService: earned
   // dollar cash/rewards (no "credit"), or a coupon/code with expiry.
   static boolean realCoupon(String all, String category) {
     if (!"coupon".equals(category)) return false;
@@ -276,7 +275,7 @@ public class ReminderService {
     return dollarCash || (expiry && code);
   }
 
-  // Same rule as GoogleSyncController: interview scheduled/invited,
+  // Same rule as GoogleSyncService: interview scheduled/invited,
   // phone screen, assessment due, or application action-required,
   // plus a named company ("Interview with Acme", "Acme interview").
   private static boolean realJobAction(String all, String original) {

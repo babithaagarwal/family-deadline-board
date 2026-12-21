@@ -8,7 +8,9 @@ export const API_BASE =
 export interface ApiFamily {
   id: string;
   name?: string | null;
-  inviteCode: string;
+  // Returned only when establishing a session (create/join/handoff).
+  inviteCode?: string;
+  accessToken?: string;
   recoveryEmail?: string | null;
   members?: string[] | null;
   // Server-side Google connection state (token never leaves backend).
@@ -74,6 +76,23 @@ export interface NewBoardItem {
 }
 
 const TIMEOUT_MS = 90_000; // covers Render free-tier cold start
+export const ACCESS_TOKEN_KEY = "snapnudge-access-token";
+
+export function getAccessToken(): string {
+  try { return localStorage.getItem(ACCESS_TOKEN_KEY) ?? ""; } catch { return ""; }
+}
+
+export function setAccessToken(token: string) {
+  try {
+    if (token) localStorage.setItem(ACCESS_TOKEN_KEY, token);
+    else localStorage.removeItem(ACCESS_TOKEN_KEY);
+  } catch { /* storage unavailable */ }
+}
+
+function rememberSession(family: ApiFamily): ApiFamily {
+  if (family.accessToken) setAccessToken(family.accessToken);
+  return family;
+}
 
 async function request<T>(path: string, init?: RequestInit, timeoutMs = TIMEOUT_MS): Promise<T> {
   const controller = new AbortController();
@@ -82,7 +101,12 @@ async function request<T>(path: string, init?: RequestInit, timeoutMs = TIMEOUT_
     const res = await fetch(`${API_BASE}${path}`, {
       ...init,
       signal: controller.signal,
-      headers: { "Content-Type": "application/json", ...(init?.headers ?? {}) },
+      headers: {
+        "Content-Type": "application/json",
+        ...(getAccessToken()
+          ? { Authorization: `Bearer ${getAccessToken()}` } : {}),
+        ...(init?.headers ?? {}),
+      },
     });
     if (!res.ok) {
       // Surface the server's plain-language reason (e.g. AI busy) so
@@ -102,15 +126,15 @@ async function request<T>(path: string, init?: RequestInit, timeoutMs = TIMEOUT_
   }
 }
 
-export function createFamily(
+export async function createFamily(
   name: string, recoveryEmail: string | undefined, members: string[],
 ): Promise<ApiFamily> {
-  return request<ApiFamily>("/families", {
+  return rememberSession(await request<ApiFamily>("/families", {
     method: "POST",
     body: JSON.stringify({
       name, members, recoveryEmail: recoveryEmail?.trim() || undefined,
     }),
-  });
+  }));
 }
 
 export function getFamily(familyId: string): Promise<ApiFamily> {
@@ -148,15 +172,24 @@ export function createHomeHandoff(
   return request(`/families/${familyId}/home-handoff`, { method: "POST" });
 }
 
-export function redeemHomeHandoff(token: string): Promise<ApiFamily> {
-  return request<ApiFamily>("/home-handoff/redeem", {
+export async function redeemHomeHandoff(token: string): Promise<ApiFamily> {
+  return rememberSession(await request<ApiFamily>("/home-handoff/redeem", {
     method: "POST",
     body: JSON.stringify({ token }),
-  });
+  }));
 }
 
-export function joinFamily(code: string): Promise<ApiFamily> {
-  return request<ApiFamily>(`/families/join/${encodeURIComponent(code.trim().toUpperCase())}`);
+export async function joinFamily(code: string): Promise<ApiFamily> {
+  return rememberSession(await request<ApiFamily>(
+    `/families/join/${encodeURIComponent(code.trim().toUpperCase())}`));
+}
+
+export function rotateInviteCode(
+  familyId: string,
+): Promise<{ inviteCode: string }> {
+  return request(`/families/${familyId}/invite-code/rotate`, {
+    method: "POST",
+  });
 }
 
 // Attach or update the recovery email on an existing board.
@@ -271,13 +304,17 @@ export interface GoogleSyncResult {
 }
 
 // member = whose connection this is; each family member connects
-// their own Google account without overwriting anyone else's.
-export function googleConnectUrl(
+// their own Google account without overwriting anyone else's. The
+// authenticated app first mints a short-lived, single-use connect link.
+export async function googleConnectUrl(
   familyId: string, sources: GoogleSource[], member?: string,
-): string {
-  return `${API_BASE}/google/connect?familyId=${encodeURIComponent(familyId)}`
-    + `&sources=${encodeURIComponent(sources.join(","))}`
-    + (member ? `&member=${encodeURIComponent(member)}` : "");
+): Promise<string> {
+  const result = await request<{ url: string }>(
+    `/families/${familyId}/google/connect-link`, {
+      method: "POST",
+      body: JSON.stringify({ sources, memberName: member }),
+    });
+  return result.url;
 }
 
 export async function syncGoogle(
@@ -375,7 +412,7 @@ export function deleteMemberPhoto(
 }
 
 // --- In-app feedback ---
-// Sends a help/suggestion message to Babitha by email (backend Resend).
+// Sends a help/suggestion message to the app owner by email (backend Resend).
 export function sendFeedback(
   message: string, name?: string, email?: string,
 ): Promise<{ sent: boolean }> {

@@ -6,7 +6,8 @@ import {
   deleteItem as apiDeleteItem, extractPhoto, extractText, getFamily, joinFamily,
   updateMembers,
   listItems, recoverCode, setRecoveryEmail, toggleDoneItem,
-  createHomeHandoff, redeemHomeHandoff,
+  createHomeHandoff, redeemHomeHandoff, rotateInviteCode,
+  getAccessToken, setAccessToken,
   googleConnectUrl, syncGoogle, disconnectGoogle, reportGoogleSyncResult,
   getPushPublicKey, subscribePush, unsubscribePush, sendFeedback,
   listMemberPhotos, setMemberPhoto, deleteMemberPhoto,
@@ -510,7 +511,9 @@ const FAMILY_NAME_KEY = "family-deadline-board-family-name";
 const FAMILY_COOKIE = "snapnudge-family";
 function persistFamilyCookie(id: string, code: string) {
   try {
-    const value = encodeURIComponent(JSON.stringify({ id, code }));
+    const value = encodeURIComponent(JSON.stringify({
+      id, code, accessToken: getAccessToken(),
+    }));
     document.cookie = `${FAMILY_COOKIE}=${value}; max-age=${365 * 24 * 60 * 60}; path=/; SameSite=Lax`
       + (window.location.protocol === "https:" ? "; Secure" : "");
   } catch { /* cookie blocked: localStorage still works */ }
@@ -530,11 +533,12 @@ function loadPersistedFamily(): { id: string; code: string; name: string } {
       new RegExp(`(?:^|; )${FAMILY_COOKIE}=([^;]*)`));
     if (match) {
       const parsed = JSON.parse(decodeURIComponent(match[1])) as
-        { id?: string; code?: string };
+        { id?: string; code?: string; accessToken?: string };
       if (parsed.id || parsed.code) {
         // Restore localStorage from the cookie backup.
         if (parsed.id) localStorage.setItem(FAMILY_ID_KEY, parsed.id);
         if (parsed.code) localStorage.setItem(INVITE_CODE_KEY, parsed.code);
+        if (parsed.accessToken) setAccessToken(parsed.accessToken);
         return { id: parsed.id ?? "", code: parsed.code ?? "", name };
       }
     }
@@ -542,26 +546,6 @@ function loadPersistedFamily(): { id: string; code: string; name: string } {
   return { id: "", code: "", name };
 }
 
-
-// The original Agarwal Pariwar board was created by Babitha, but its
-// stored member order came from a migration/manual adds and put Aarushi
-// first. Display that board creator-first (Babitha, then Suresh,
-// Aarushi, Ishita, then anyone else in stored order). Other boards keep
-// the order entered at create, where the first name is the creator.
-const AGARWAL_ORDER = ["Babitha", "Suresh", "Aarushi", "Ishita"];
-function orderMembers(names: string[], familyName: string): string[] {
-  if (familyName.trim().replace(/\s+/g, " ").toLowerCase() !== "agarwal pariwar") {
-    return names;
-  }
-  const rank = (name: string) => {
-    const i = AGARWAL_ORDER.findIndex(n => n.toLowerCase() === name.trim().toLowerCase());
-    return i === -1 ? AGARWAL_ORDER.length : i;
-  };
-  return names
-    .map((name, i) => ({ name, i }))
-    .sort((a, b) => rank(a.name) - rank(b.name) || a.i - b.i)
-    .map(x => x.name);
-}
 
 function iso(offsetDays: number): string {
   const d = new Date();
@@ -984,8 +968,8 @@ export default function App() {
       return Array.isArray(parsed) ? parsed.filter(m => typeof m === "string") : [];
     } catch { return []; }
   });
-  const orderedMembers = orderMembers(members, familyName);
-  const PEOPLE: Person[] = [...orderedMembers, "Everyone"];
+  // Member order comes from the backend; the frontend does not reorder it.
+  const PEOPLE: Person[] = [...members, "Everyone"];
   const [startTab, setStartTab] = useState<"create" | "login">("create");
   const [startName, setStartName] = useState("");
   const [startMembers, setStartMembers] = useState<string[]>(["", ""]);
@@ -1199,11 +1183,19 @@ export default function App() {
     const google = params.get("google");
     if (!google) return;
     const returnedFamilyId = params.get("familyId") ?? "";
+    const returnedHandoff = params.get("handoff") ?? "";
     navDepthRef.current = 0;
     window.history.replaceState({ snapScreen: "board", snapDepth: 0 }, "", window.location.pathname);
     const savedFamilyId = localStorage.getItem(FAMILY_ID_KEY) ?? "";
     const fid = isUuid(returnedFamilyId) ? returnedFamilyId : savedFamilyId;
-    if (fid && fid !== savedFamilyId) {
+    if (returnedHandoff
+        && (fid !== savedFamilyId || !getAccessToken())) {
+      void redeemHomeHandoff(returnedHandoff).then(fam => {
+        adoptFamily(fam.id, fam.inviteCode ?? "", fam.name ?? "",
+          fam.members ?? [], google === "connected");
+        applyGoogleState(fam);
+      }).catch(() => { /* refresh/login fallback below */ });
+    } else if (fid && fid !== savedFamilyId) {
       let cachedMembers: string[] = [];
       try {
         const parsed = JSON.parse(
@@ -1262,11 +1254,11 @@ export default function App() {
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const handoff = params.get("handoff");
-    if (handoff && !familyId) {
+    if (handoff && (!familyId || !getAccessToken())) {
       void redeemHomeHandoff(handoff).then(fam => {
         window.history.replaceState(
           { snapScreen: "board", snapDepth: 0 }, "", window.location.pathname);
-        adoptFamily(fam.id, fam.inviteCode, fam.name ?? "",
+        adoptFamily(fam.id, fam.inviteCode ?? "", fam.name ?? "",
           fam.members ?? [], Boolean(fam.googleConnected));
         applyGoogleState(fam);
         setToast("Welcome back ✓ — your board, no code needed");
@@ -1275,9 +1267,11 @@ export default function App() {
           { snapScreen: "board", snapDepth: 0 }, "", window.location.pathname);
         setToast("That link expired — log in with your family code");
       });
-    } else if (!familyId && inviteCode) {
+    } else if (inviteCode && (!familyId || !getAccessToken())) {
+      // Existing devices from before access tokens: the saved family
+      // code establishes a token once, with no extra login prompt.
       void joinFamily(inviteCode).then(fam => {
-        adoptFamily(fam.id, fam.inviteCode, fam.name ?? "",
+        adoptFamily(fam.id, fam.inviteCode ?? inviteCode, fam.name ?? "",
           fam.members ?? [], Boolean(fam.googleConnected));
         applyGoogleState(fam);
       }).catch(() => { /* start screen; code prefilled below */ });
@@ -1410,7 +1404,7 @@ export default function App() {
     setStartBusy(true); setStartError("");
     try {
       const fam = await createFamily(name, email || undefined, newMembers);
-      adoptFamily(fam.id, fam.inviteCode, fam.name ?? name, fam.members ?? newMembers);
+      adoptFamily(fam.id, fam.inviteCode ?? "", fam.name ?? name, fam.members ?? newMembers);
       setToast(`Board created — invite code ${fam.inviteCode}`);
     } catch {
       setStartError("Couldn't reach the board service. It may be waking up — try again in a minute.");
@@ -1422,7 +1416,7 @@ export default function App() {
     setStartBusy(true); setStartError("");
     try {
       const fam = await joinFamily(startCode);
-      adoptFamily(fam.id, fam.inviteCode, fam.name ?? "", fam.members ?? []);
+      adoptFamily(fam.id, fam.inviteCode ?? "", fam.name ?? "", fam.members ?? []);
       setToast("Joined the family board ✓");
     } catch {
       setStartError("That code didn't work, or the service is waking up. Check the code and try again.");
@@ -1615,8 +1609,8 @@ export default function App() {
   useEffect(() => {
     if (screen === "menu") {
       setFamilyNameEdit(familyName);
-      setMemberEdits(orderedMembers.length > 0
-        ? orderedMembers.map(m => ({ original: m, name: m }))
+      setMemberEdits(members.length > 0
+        ? members.map(m => ({ original: m, name: m }))
         : [{ original: "", name: "" }]);
       setMembersError("");
     }
@@ -1682,10 +1676,25 @@ export default function App() {
     } finally { setMembersBusy(false); }
   }
 
+  async function handleRotateInviteCode() {
+    if (!window.confirm(
+      "Get a new family code? Signed-in phones keep working, but anyone joining later will need the new code.")) return;
+    try {
+      const result = await rotateInviteCode(familyId);
+      localStorage.setItem(INVITE_CODE_KEY, result.inviteCode);
+      persistFamilyCookie(familyId, result.inviteCode);
+      setInviteCode(result.inviteCode);
+      setToast("New family code ready — share it only with your family");
+    } catch {
+      setToast("Couldn't change the family code — try again in a minute");
+    }
+  }
+
   function switchFamily() {
     if (!window.confirm("Log out? You'll need your family code to log back in.")) return;
     localStorage.removeItem(FAMILY_ID_KEY);
     localStorage.removeItem(INVITE_CODE_KEY);
+    setAccessToken("");
     localStorage.removeItem(FAMILY_NAME_KEY);
     clearFamilyCookie();
     setFamilyId(""); setInviteCode(""); setFamilyName("");
@@ -2896,7 +2905,12 @@ export default function App() {
       )}
       <button type="button" className="primary wide"
         disabled={googleSources.length === 0 || !connectMemberName}
-        onClick={() => { window.location.href = googleConnectUrl(familyId, googleSources, connectMemberName); }}>
+        onClick={() => {
+          void googleConnectUrl(familyId, googleSources, connectMemberName)
+            .then(url => { window.location.href = url; })
+            .catch(() => setGoogleSyncError(
+              "Couldn't start Google connect — try again in a minute."));
+        }}>
         {connectMemberConnection
           ? `Reconnect ${connectMemberName} / switch account / change sources`
           : `Connect ${connectMemberName ? `${connectMemberName}'s ` : ""}${googleSourcesLabel || "Gmail & Calendar"}`}
@@ -2936,7 +2950,7 @@ export default function App() {
           <label>Action needed<input value={draft.actionNeeded} onChange={e => setDraft({ ...draft, actionNeeded: e.target.value })} placeholder="e.g. Pick up early" /></label>
           <label>Location<input value={draft.location} onChange={e => setDraft({ ...draft, location: e.target.value })} placeholder="Venue or address — tap opens Google Maps" /></label>
           <LocationLink location={draft.location} className="meta" />
-          <label>Hosts<input value={draft.hosts} onChange={e => setDraft({ ...draft, hosts: e.target.value })} placeholder="e.g. Thiru and Anuradha Yennagiri" /></label>
+          <label>Hosts<input value={draft.hosts} onChange={e => setDraft({ ...draft, hosts: e.target.value })} placeholder="e.g. Host One and Host Two" /></label>
         </div>
       </details>
     </div>
@@ -2969,7 +2983,7 @@ export default function App() {
             <>
               <label>Family name
                 <input value={startName} onChange={e => setStartName(e.target.value)}
-                  placeholder="e.g. Agarwal family" disabled={startBusy} />
+                  placeholder="e.g. Example Family" disabled={startBusy} />
               </label>
               <p className="note start-note">Family members — items get sorted by person.</p>
               {startMembers.map((member, i) => (
@@ -3703,7 +3717,7 @@ export default function App() {
           <details className="collapse-card"><summary>🏠 Family board photo</summary>
           <label>Board name
             <input value={familyNameEdit} maxLength={80} disabled={familyNameBusy}
-              placeholder="e.g. Agarwal Pariwar"
+              placeholder="e.g. Example Family"
               onChange={e => setFamilyNameEdit(e.target.value)} />
           </label>
           <button type="button" className="primary wide"
@@ -3795,7 +3809,9 @@ export default function App() {
           <p className="meta big">Family code</p>
           <div className="invite">{inviteCode || "—"}</div>
           <button className="wide" onClick={() => { void navigator.clipboard?.writeText(inviteCode); setToast("Family code copied"); }}>Copy family code</button>
-          <p className="note">Share this code: family members open this app, tap "Log in with code", and see the same board — assignments sync across phones.</p>
+          <p className="note">Share this code only with your family: members open this app, tap "Log in with code", and see the same board — assignments sync across phones.</p>
+          <button className="wide" onClick={() => void handleRotateInviteCode()}>Get a new family code</button>
+          <p className="note">Use a new code if the old one was shown to the wrong person. Signed-in phones keep working.</p>
           </details>
         </section>
       )}

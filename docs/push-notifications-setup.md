@@ -26,7 +26,8 @@ Environment), if you ever want to supply your own keypair:
 |---|---|
 | `VAPID_PUBLIC_KEY` | base64url public key (safe to share) |
 | `VAPID_PRIVATE_KEY` | base64url private key (**secret — never commit or paste in chat**) |
-| `VAPID_SUBJECT` | `mailto:lr.babitha@gmail.com` (or an https URL; this is the default) |
+| `VAPID_SUBJECT` | `mailto:owner@example.com` (replace with the deployment owner’s
+contact address, or use an https URL) |
 
 If both key env vars are set they override the stored keypair
 (setting only one is ignored). Warning: switching keys after people

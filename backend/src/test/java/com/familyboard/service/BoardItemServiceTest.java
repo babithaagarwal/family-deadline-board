@@ -1,5 +1,6 @@
-package com.familyboard.controller;
+package com.familyboard.service;
 
+import com.familyboard.dto.BoardItemDtos.UpdateBoardItemRequest;
 import com.familyboard.model.BoardItem;
 import org.junit.jupiter.api.Test;
 
@@ -12,25 +13,46 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
-class BoardControllerTest {
+class BoardItemServiceTest {
 
   @Test
   void handoffTokenHashIsStableHexAndNotTheToken() {
-    String hash = BoardController.sha256Hex("test-token");
+    String hash = FamilyService.sha256Hex("test-token");
     assertEquals(64, hash.length());
-    assertEquals(hash, BoardController.sha256Hex("test-token"));
+    assertEquals(hash, FamilyService.sha256Hex("test-token"));
     assertFalse(hash.contains("test-token"));
+  }
+
+  private static UpdateBoardItemRequest edit(Map<String, Object> body) {
+    UpdateBoardItemRequest request = new UpdateBoardItemRequest();
+    body.forEach((key, value) -> {
+      String text = value == null ? null : String.valueOf(value);
+      switch (key) {
+        case "title" -> request.setTitle(text);
+        case "person" -> request.setPerson(text);
+        case "hosts" -> request.setHosts(text);
+        case "category" -> request.setCategory(text);
+        case "date" -> request.setDate(text);
+        case "time" -> request.setTime(text);
+        case "location" -> request.setLocation(text);
+        case "amount" -> request.setAmount(text);
+        case "actionNeeded" -> request.setActionNeeded(text);
+        case "assignedTo" -> request.setAssignedTo(text);
+        default -> throw new IllegalArgumentException(key);
+      }
+    });
+    return request;
   }
 
   private static BoardItem item() {
     BoardItem item = new BoardItem();
     item.title = "Dentist";
-    item.person = "Aarushi";
+    item.person = "Member Two";
     item.category = "appointment";
     item.date = LocalDate.of(2026, 12, 22);
     item.time = LocalTime.of(12, 20);
     item.location = "Old place";
-    item.assignedTo = "Babitha";
+    item.assignedTo = "Member One";
     item.reminderDayBeforeSent = Boolean.TRUE;
     item.reminderThirtyMinutesBeforeSent = Boolean.TRUE;
     return item;
@@ -44,19 +66,19 @@ class BoardControllerTest {
     body.put("date", "2026-12-23");
     body.put("time", "13:00");
     body.put("location", "");
-    body.put("hosts", "Team Memphis");
-    body.put("assignedTo", "Babitha,Suresh");
-    assertNull(BoardController.applyItemEdit(item, body));
+    body.put("hosts", "Host One");
+    body.put("assignedTo", "Member One,Member Two");
+    assertNull(BoardItemService.applyItemEdit(item, edit(body)));
     assertEquals("Orthodontics", item.title);
     assertEquals(LocalDate.of(2026, 12, 23), item.date);
     assertEquals(LocalTime.of(13, 0), item.time);
     assertNull(item.location);
-    assertEquals("Team Memphis", item.hosts);
-    assertEquals("Babitha,Suresh", item.assignedTo);
+    assertEquals("Host One", item.hosts);
+    assertEquals("Member One,Member Two", item.assignedTo);
     assertFalse(item.reminderDayBeforeSent);
     assertFalse(item.reminderThirtyMinutesBeforeSent);
     // Untouched fields keep their values.
-    assertEquals("Aarushi", item.person);
+    assertEquals("Member Two", item.person);
     assertEquals("appointment", item.category);
   }
 
@@ -68,30 +90,30 @@ class BoardControllerTest {
     body.put("title", "Milk × 2");
     body.put("date", "");
     body.put("time", "");
-    assertNull(BoardController.applyItemEdit(item, body));
+    assertNull(BoardItemService.applyItemEdit(item, edit(body)));
     assertNull(item.date);
     assertNull(item.time);
 
     BoardItem event = item();
     Map<String, Object> bad = new HashMap<>();
     bad.put("date", "");
-    assertEquals("Pick a date", BoardController.applyItemEdit(event, bad));
+    assertEquals("Pick a date", BoardItemService.applyItemEdit(event, edit(bad)));
   }
 
   @Test
   void editRejectsBlankTitleAndBadDate() {
     BoardItem item = item();
     assertEquals("Give it a title",
-        BoardController.applyItemEdit(item, Map.of("title", " ")));
+        BoardItemService.applyItemEdit(item, edit(Map.of("title", " "))));
     assertEquals("Pick a valid date",
-        BoardController.applyItemEdit(item, Map.of("date", "2026-02-30")));
+        BoardItemService.applyItemEdit(item, edit(Map.of("date", "2026-02-30"))));
   }
 
   @Test
   void familyNameNormalizes() {
-    assertEquals("Agarwal Pariwar",
-        BoardController.normalizeFamilyName("  Agarwal   Pariwar "));
-    assertNull(BoardController.normalizeFamilyName(" "));
-    assertNull(BoardController.normalizeFamilyName(null));
+    assertEquals("Example Family",
+        FamilyService.normalizeFamilyName("  Example   Family "));
+    assertNull(FamilyService.normalizeFamilyName(" "));
+    assertNull(FamilyService.normalizeFamilyName(null));
   }
 }
