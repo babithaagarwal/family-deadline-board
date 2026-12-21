@@ -27,7 +27,8 @@ public class Family {
   // Parsed members, populated before every API response.
   @Transient
   public List<String> members = List.of();
-  // Google OAuth refresh token for read-only Gmail/Calendar sync.
+  // LEGACY single Google connection (pre per-member sync). Moved
+  // into a GoogleConnection row on first read/sync, then cleared.
   // Server-side only: never serialized in API responses.
   @JsonIgnore
   @Column(length=2048)
@@ -49,6 +50,16 @@ public class Family {
   @JsonIgnore
   @Column(length=16000)
   public String gmailSeenIdsJson;
+  // Per-member Google connections, populated before API responses
+  // by GoogleConnectionService (summaries only, never tokens).
+  @Transient
+  public List<Map<String, Object>> googleConnections = List.of();
+  @JsonIgnore
+  @Transient
+  public Boolean googleConnectedState;
+  @JsonIgnore
+  @Transient
+  public List<String> googleConnectedSourcesState;
   public Long googleLastSyncAtMillis;
   public Integer googleLastGmailAdded;
   public Integer googleLastCalendarAdded;
@@ -58,9 +69,13 @@ public class Family {
   // auto-sync runs on app open. Granted sources let every phone show
   // the same Gmail/Calendar ticks.
   public boolean isGoogleConnected() {
+    if (googleConnectedState != null) return googleConnectedState;
     return googleRefreshToken != null && !googleRefreshToken.isBlank();
   }
   public List<String> getGoogleConnectedSources() {
+    if (googleConnectedSourcesState != null) {
+      return googleConnectedSourcesState;
+    }
     if (!isGoogleConnected() || googleSources == null) return List.of();
     List<String> out = new ArrayList<>();
     for (String part : googleSources.split(",")) {
