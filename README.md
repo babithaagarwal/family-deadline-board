@@ -138,6 +138,12 @@ whole family by default, school-first, and simple enough to open for
 - **Database:** PostgreSQL
 - **Hosting:** Vercel (frontend), Render (backend + database), free tiers
 
+## Architecture
+
+![SnapNudge architecture diagram](docs/assets/snapnudge-architecture-diagram.png)
+
+Family devices open the React/TypeScript PWA hosted on Vercel. The PWA calls the Java Spring Boot REST API on Render, which stores shared family data in Render PostgreSQL and integrates with Google Gemini, read-only Gmail/Google Calendar APIs, Resend email, Web Push notifications, and Google Maps links. Voice is converted to text by the browser/device; only the transcript is sent for AI extraction.
+
 ## Repository structure
 
 ```
