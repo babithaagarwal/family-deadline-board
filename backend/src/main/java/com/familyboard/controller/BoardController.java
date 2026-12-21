@@ -1,11 +1,15 @@
 package com.familyboard.controller;
 import com.familyboard.model.*;
 import com.familyboard.repository.*;
+import com.familyboard.service.GoogleConnectionService;
 import com.familyboard.service.RecoveryMailService;
 import com.familyboard.service.ReminderService;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.SecureRandom;
 import java.time.*;
 import java.util.*;
 @RestController @RequestMapping("/api")
@@ -15,6 +19,8 @@ public class BoardController {
   private final RoutineRepository routines;
   private final RecoveryMailService recoveryMail;
   private final ReminderService reminders;
+  private final GoogleConnectionService googleConnections;
+  private final HomeHandoffTokenRepository handoffs;
   // Order only for migrating pre-members boards: names already in use on
   // such a board keep their familiar order; any other names follow in
   // first-seen order. New families never get these names.
@@ -22,8 +28,10 @@ public class BoardController {
       List.of("Babitha", "Suresh", "Aarushi", "Ishita");
   public BoardController(BoardItemRepository i, FamilyRepository f,
       MemberPhotoRepository ph, RoutineRepository rt,
-      RecoveryMailService r, ReminderService rem){
+      RecoveryMailService r, ReminderService rem,
+      GoogleConnectionService gc, HomeHandoffTokenRepository h){
     items=i;families=f;photos=ph;routines=rt;recoveryMail=r;reminders=rem;
+    googleConnections=gc;handoffs=h;
   }
   @PostMapping("/families") public ResponseEntity<?> createFamily(@RequestBody Family fam){
     List<String> members = normalizeMembers(fam.members);
@@ -41,7 +49,7 @@ public class BoardController {
     fam.googleLastCalendarAdded = null;
     fam.membersRestored = Boolean.TRUE; // members asked at create; no repair
     fam.applyMembers(members);
-    return ResponseEntity.ok(families.save(fam));
+    return ResponseEntity.ok(googleConnections.populate(families.save(fam)));
   }
   // Email the family code to the recovery address on file. Always returns
   // the same generic message so callers cannot probe which emails exist.
@@ -57,6 +65,67 @@ public class BoardController {
   private static String normalizeEmail(String email){
     if (email == null || email.isBlank()) return null;
     return email.trim().toLowerCase();
+  }
+
+  // Home Screen handoff: a logged-in browser mints a one-time token
+  // and puts it in the page URL before Add to Home Screen, because
+  // iOS gives the installed app separate storage and it would
+  // otherwise ask for the family code again. The installed app
+  // redeems the token once and lands straight on the board.
+  // Only the token hash is stored; tokens expire in 7 days.
+  @PostMapping("/families/{familyId}/home-handoff")
+  public ResponseEntity<?> createHomeHandoff(@PathVariable UUID familyId){
+    families.findById(familyId).orElseThrow();
+    long now = System.currentTimeMillis();
+    // Clean this family's spent/expired tokens while we are here.
+    for (HomeHandoffToken old : handoffs.findByFamilyId(familyId)) {
+      if (old.usedAtMillis != null || old.expiresAtMillis < now) {
+        handoffs.delete(old);
+      }
+    }
+    byte[] raw = new byte[32];
+    new SecureRandom().nextBytes(raw);
+    String token = Base64.getUrlEncoder().withoutPadding()
+        .encodeToString(raw);
+    HomeHandoffToken row = new HomeHandoffToken();
+    row.tokenHash = sha256Hex(token);
+    row.familyId = familyId;
+    row.expiresAtMillis = now + 7L * 24 * 60 * 60 * 1000;
+    handoffs.save(row);
+    return ResponseEntity.ok(Map.of(
+        "token", token, "expiresAtMillis", row.expiresAtMillis));
+  }
+  @PostMapping("/home-handoff/redeem")
+  public ResponseEntity<?> redeemHomeHandoff(
+      @RequestBody Map<String,String> body){
+    String token = body == null ? null : body.get("token");
+    if (token == null || token.isBlank()) {
+      return ResponseEntity.status(HttpStatus.BAD_REQUEST)
+          .body(Map.of("error", "Missing handoff token"));
+    }
+    HomeHandoffToken row = handoffs.findByTokenHash(sha256Hex(token.trim()))
+        .orElse(null);
+    long now = System.currentTimeMillis();
+    if (row == null || row.usedAtMillis != null
+        || row.expiresAtMillis < now) {
+      return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(Map.of(
+          "error", "That link has expired — log in with your family code"));
+    }
+    row.usedAtMillis = now;
+    handoffs.save(row);
+    Family fam = families.findById(row.familyId).orElseThrow();
+    return ResponseEntity.ok(withMembers(fam));
+  }
+  static String sha256Hex(String value){
+    try {
+      byte[] digest = MessageDigest.getInstance("SHA-256")
+          .digest(value.getBytes(StandardCharsets.UTF_8));
+      StringBuilder hex = new StringBuilder();
+      for (byte b : digest) hex.append(String.format("%02x", b));
+      return hex.toString();
+    } catch (Exception e) {
+      throw new IllegalStateException(e);
+    }
   }
   @GetMapping("/families/join/{code}") public Family join(@PathVariable String code){
     return withMembers(families.findByInviteCode(code.toUpperCase()).orElseThrow());
@@ -118,9 +187,12 @@ public class BoardController {
         }
       }
     }
+    // Google connections follow their member: rename carries over,
+    // removal disconnects that member only.
+    googleConnections.applyMemberEdits(fam, renames, removed);
     fam.membersRestored = Boolean.TRUE; // explicit Menu edit always sticks
     fam.applyMembers(creatorFirst(fam, next));
-    return ResponseEntity.ok(families.save(fam));
+    return ResponseEntity.ok(googleConnections.populate(families.save(fam)));
   }
   // assignedTo is a comma-separated member list ("Everyone" exclusive);
   // single-name values from older items parse as a one-person list.
@@ -161,6 +233,9 @@ public class BoardController {
   // Babitha/Suresh/Ishita. Restore its four members once (extras kept
   // after them); membersRestored then makes later Menu edits stick.
   private Family withMembers(Family fam){
+    return googleConnections.populate(withMembersOnly(fam));
+  }
+  private Family withMembersOnly(Family fam){
     boolean agarwalPariwar = fam.name != null
         && fam.name.trim().replaceAll("\\s+", " ")
             .equalsIgnoreCase("Agarwal Pariwar");
