@@ -19,6 +19,19 @@ export interface ApiFamily {
   googleLastSyncAtMillis?: number | null;
   googleLastGmailAdded?: number | null;
   googleLastCalendarAdded?: number | null;
+  // Per-member Google connections (each member connects their own
+  // account; summaries only, tokens stay server-side).
+  googleConnections?: GoogleConnectionSummary[] | null;
+}
+
+export interface GoogleConnectionSummary {
+  id: string;
+  memberName: string;
+  googleAccount?: string | null;
+  sources: GoogleSource[];
+  lastSyncAtMillis?: number | null;
+  lastGmailAdded?: number | null;
+  lastCalendarAdded?: number | null;
 }
 
 // Backend BoardItem as serialized by Jackson. LocalDate/LocalTime may arrive
@@ -125,6 +138,23 @@ export function recoverCode(email: string): Promise<{ message: string }> {
   });
 }
 
+// Home Screen handoff: mint a one-time token while logged in, put
+// it in the URL before Add to Home Screen, and the installed app
+// (separate storage on iOS) redeems it instead of asking for the
+// family code again.
+export function createHomeHandoff(
+  familyId: string,
+): Promise<{ token: string; expiresAtMillis: number }> {
+  return request(`/families/${familyId}/home-handoff`, { method: "POST" });
+}
+
+export function redeemHomeHandoff(token: string): Promise<ApiFamily> {
+  return request<ApiFamily>("/home-handoff/redeem", {
+    method: "POST",
+    body: JSON.stringify({ token }),
+  });
+}
+
 export function joinFamily(code: string): Promise<ApiFamily> {
   return request<ApiFamily>(`/families/join/${encodeURIComponent(code.trim().toUpperCase())}`);
 }
@@ -227,6 +257,9 @@ export type GoogleSource = "gmail" | "calendar";
 
 export interface GoogleProposal extends ExtractionDraft {
   source: GoogleSource;
+  // Whose Google account it came from.
+  memberName?: string;
+  connectionId?: string;
 }
 
 // Per-source tallies from one sync: messages/events read, proposals
@@ -237,9 +270,14 @@ export interface GoogleSyncResult {
   counts: Partial<Record<GoogleSource, GoogleSourceCounts>>;
 }
 
-export function googleConnectUrl(familyId: string, sources: GoogleSource[]): string {
+// member = whose connection this is; each family member connects
+// their own Google account without overwriting anyone else's.
+export function googleConnectUrl(
+  familyId: string, sources: GoogleSource[], member?: string,
+): string {
   return `${API_BASE}/google/connect?familyId=${encodeURIComponent(familyId)}`
-    + `&sources=${encodeURIComponent(sources.join(","))}`;
+    + `&sources=${encodeURIComponent(sources.join(","))}`
+    + (member ? `&member=${encodeURIComponent(member)}` : "");
 }
 
 export async function syncGoogle(
@@ -260,6 +298,11 @@ export async function syncGoogle(
 export function reportGoogleSyncResult(
   familyId: string,
   added: Partial<Record<GoogleSource, number>>,
+  perConnection?: Array<{
+    connectionId: string;
+    gmailAdded?: number;
+    calendarAdded?: number;
+  }>,
 ): Promise<{ googleLastSyncAtMillis: number }> {
   return request(`/families/${familyId}/google/sync-result`, {
     method: "POST",
@@ -267,17 +310,20 @@ export function reportGoogleSyncResult(
       ...(added.gmail !== undefined ? { gmailAdded: added.gmail } : {}),
       ...(added.calendar !== undefined
         ? { calendarAdded: added.calendar } : {}),
+      ...(perConnection?.length ? { connections: perConnection } : {}),
     }),
   });
 }
 
-// Disconnect Google (Settings): backend revokes + clears the stored
-// refresh token and granted sources; auto-sync stops until reconnect.
+// Disconnect one member's Google connection (Settings): backend
+// revokes + deletes only that connection; other members keep
+// syncing. Without a connectionId it disconnects everyone.
 export function disconnectGoogle(
-  familyId: string,
-): Promise<{ connected: boolean }> {
-  return request<{ connected: boolean }>(`/families/${familyId}/google/disconnect`, {
+  familyId: string, connectionId?: string,
+): Promise<{ connected: boolean; disconnected?: string[] }> {
+  return request(`/families/${familyId}/google/disconnect`, {
     method: "POST",
+    body: JSON.stringify(connectionId ? { connectionId } : {}),
   });
 }
 
