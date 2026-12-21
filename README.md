@@ -58,7 +58,13 @@ whole family by default, school-first, and simple enough to open for
   confirm-before-save with source text for everything else
 - To buy preview above the member names, collapsed by default; only
   its expand arrow opens/collapses it (Shopping › opens the list)
-- Item detail: assign to one or more members (checkbox chips; Everyone = whole family), mark done, delete
+- Edit everywhere (✏️): board items (card + detail), shopping items
+  (To buy preview, list rows incl. bought + check reminders),
+  routines, sync Added items, Needs-a-check proposals before Add,
+  board name, members/photos, recovery email. Item edit covers
+  title/person/category/date/time/place/amount/action/hosts/assignees;
+  moving date/time re-arms reminders. Item detail also assigns to
+  one or more members, marks done, deletes
 - Menu (☰, family only, collapsible sections): How it works, family
   board photo, Board members & photos (creator first in chips/Menu;
   Add member, rename/remove, tap a photo/initial to add or change
@@ -94,8 +100,9 @@ whole family by default, school-first, and simple enough to open for
   creates one "Check what's finished at home" item per selected day
   (no duplicates) so the existing
   day-before + 30-minutes-before email/push reminders nudge the household.
-  Rows are simple (left checkbox only selects, ✓ tick beside 🗑 marks
-  bought; name/qty, buyer small); the board home shows a compact
+  Rows are simple (left ☐ checkbox marks bought directly and moves
+  the item to Bought, ☑ there moves it back; ✏️ edits, 🗑 deletes;
+  name/qty, buyer small); the board home shows a compact
   "To buy" preview (top 3 + count, tap opens Shopping) and always
   shows the Later section for events after this week; bought items stay
   collapsed under "Bought (n)" with a Clear bought button, and bought
@@ -115,9 +122,11 @@ whole family by default, school-first, and simple enough to open for
   "add milk", "add eggs to shopping", "remind tomorrow 9" go through
   the same AI text extraction (auto-save when confident, confirm
   otherwise); "what's due today" and "shopping list" are answered
-  locally by toast + speech. Unsupported browsers (incl. iOS Safari,
-  where recognition is spotty) get a plain explanation and photo/paste
-  still works
+  locally by toast + speech. iPad/iPhone Safari recognition is
+  unreliable (single-shot mode there, 15s no-result timeout), so any
+  unsupported/blocked/failed attempt falls back in place to keyboard
+  dictation: tap the field, tap the keyboard 🎤, dictate, tap Add —
+  same command handling. Photo/paste always works too
 - Phone notifications (web push/VAPID): Settings → Enable phone
   notifications; pop-ups day before + 30 minutes before alongside email (morning of when no time is set).
   iPhone needs Add to Home Screen first (see
@@ -170,6 +179,8 @@ The frontend talks to the live API by default; override with
 | GET | `/api/families/join/{code}` | Log in / join with family code |
 | GET | `/api/families/{familyId}/items` | List board items |
 | POST | `/api/families/{familyId}/items` | Add item |
+| PATCH | `/api/families/{familyId}` | Rename board/family (`{name}`) |
+| PATCH | `/api/items/{id}` | Edit item fields (absent keys keep value, blank clears optional; date/time move re-arms reminders) |
 | PATCH | `/api/items/{id}/assign` | Assign members (comma-separated `assignedTo`, or `Everyone`) |
 | PATCH | `/api/items/{id}/done` | Toggle done |
 | DELETE | `/api/items/{id}` | Delete item |
@@ -184,6 +195,7 @@ The frontend talks to the live API by default; override with
 | POST | `/api/push/unsubscribe` | Remove a device push subscription by endpoint |
 | GET/PUT/DELETE | `/api/families/{id}/photos[/{person}]` | Family member avatar photos (small JPEG data URL per person) |
 | GET/POST | `/api/families/{familyId}/routines` | List / add routines (`{title, person, kind, schedule: daily\|weekly, daysOfWeek?, time?, reminder}`) |
+| PATCH | `/api/routines/{id}` | Edit routine (streak/last tick preserved; schedule/time change re-arms reminder) |
 | PATCH | `/api/routines/{id}/tick` | Tick/untick a routine for a day (`{date}` = phone's local today); updates streak |
 | DELETE | `/api/routines/{id}` | Delete routine |
 | POST | `/api/feedback` | Send a help/suggestion message to Babitha by email (`{message, name?, email?}`) |
