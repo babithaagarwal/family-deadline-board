@@ -177,6 +177,8 @@ The frontend talks to the live API by default; override with
 | GET | `/api/families/{familyId}` | Family + members (pre-members boards migrate names from their items/photos) |
 | PATCH | `/api/families/{familyId}/members` | Add/remove/rename members (`{members, renames}`; renames carry items/photos, removed → Everyone) |
 | GET | `/api/families/join/{code}` | Log in / join with family code |
+| POST | `/api/families/{familyId}/home-handoff` | Mint one-time Home Screen handoff token (7-day expiry, hash stored) |
+| POST | `/api/home-handoff/redeem` | Redeem handoff token once → family (installed app opens board, no code) |
 | GET | `/api/families/{familyId}/items` | List board items |
 | POST | `/api/families/{familyId}/items` | Add item |
 | PATCH | `/api/families/{familyId}` | Rename board/family (`{name}`) |
@@ -186,10 +188,10 @@ The frontend talks to the live API by default; override with
 | DELETE | `/api/items/{id}` | Delete item |
 | POST | `/api/extract/photo` | AI extraction draft from photo/screenshot (Gemini) |
 | POST | `/api/extract/text` | AI extraction draft from pasted text (Gemini) |
-| GET | `/api/google/connect?familyId=&sources=gmail,calendar` | Start Google OAuth (only the listed sources, read-only) |
-| GET | `/api/google/callback` | OAuth callback; stores refresh token + granted sources server-side, redirects to `/?google=connected&familyId=…` so the app lands back on that board even across the old/new domains |
-| POST | `/api/families/{familyId}/google/sync` | Dates and reminders from selected sources (`{sources:[...]}`, default granted; frontend auto-saves title+date items, deduped, with Undo) |
-| POST | `/api/families/{familyId}/google/disconnect` | Disconnect Google: revoke + clear stored refresh token and granted sources |
+| GET | `/api/google/connect?familyId=&sources=gmail,calendar&member=` | Start Google OAuth for that board member (only the listed sources, read-only; each member connects their own account) |
+| GET | `/api/google/callback` | OAuth callback; stores refresh token + granted sources on that member's connection server-side, redirects to `/?google=connected&familyId=…` so the app lands back on that board even across the old/new domains |
+| POST | `/api/families/{familyId}/google/sync` | Dates and reminders from every member connection's selected sources (`{sources:[...]}`, default granted; deduped across members; frontend auto-saves title+date items, with Undo) |
+| POST | `/api/families/{familyId}/google/disconnect` | Disconnect one member's Google (`{connectionId}`; no body = everyone): revoke + delete that connection only |
 | GET | `/api/push/public-key` | VAPID public key for PushManager.subscribe (auto-generated + persisted in DB when env unset) |
 | POST | `/api/push/subscribe` | Save a device push subscription for a family (upsert by endpoint) |
 | POST | `/api/push/unsubscribe` | Remove a device push subscription by endpoint |
