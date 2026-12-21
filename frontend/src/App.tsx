@@ -396,7 +396,7 @@ function HowItWorks() {
     ["✉️ Sync Gmail + Calendar", "Each family member connects their own Google account once — it syncs hourly on its own and notifies you, even when the app is closed. Disconnect your own anytime in Settings."],
     ["👨‍👩‍👧‍👦 Shared board", "Everything lands sorted by person, on every family phone. Tap an event's 📍 location to open it in Google Maps."],
     ["🔔 Gentle nudge", "A reminder the day before and 30 minutes before — no nagging."],
-    ["🛒 Shopping", "Add what's finished at home and tap Find best price before you buy."],
+    ["🛒 Shopping", "Add what's finished at home, assign who buys, and tick it off when bought."],
     ["🔁 Routines", "Daily/weekly medicine, vitamins, pregnancy care and habits — tick today, keep the streak."],
   ];
   return (
@@ -687,26 +687,6 @@ function isValidIsoDate(date: string | undefined): boolean {
 function dedupeKey(title: string, date: string): string {
   const normalized = title.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
   return `${normalized}|${date}`;
-}
-
-// Price-check search term: shopping title with quantity stripped
-// ("Milk × 2" / "Eggs x 12" / "2 x Rice" -> just the product).
-function priceSearchTerm(title: string): string {
-  return title
-    .replace(/^\d+\s*[×x]\s*/i, "")
-    .replace(/\s*[×x]\s*[\d.,]+\s*(?:pack|ct|count|lb|lbs|oz|gal|gallon|gallons)?\s*$/i, "")
-    .replace(/\s*\(\s*(?:qty|quantity)?\s*:?\s*[\d.,]+\s*\)\s*$/i, "")
-    .trim() || title.trim();
-}
-
-function priceCheckLinks(title: string): { label: string; href: string }[] {
-  const q = encodeURIComponent(priceSearchTerm(title));
-  return [
-    { label: "Google Shopping", href: `https://www.google.com/search?tbm=shop&q=${q}` },
-    { label: "Walmart", href: `https://www.walmart.com/search?q=${q}` },
-    { label: "Target", href: `https://www.target.com/s?searchTerm=${q}` },
-    { label: "Amazon", href: `https://www.amazon.com/s?k=${q}` },
-  ];
 }
 
 // Event location -> Google Maps. A pasted Maps/web link is used as-is;
@@ -3475,7 +3455,6 @@ export default function App() {
           <div className="shop-list">
           {shoppingItems.filter(i => !i.done).map(item => {
             const expanded = expandedShopId === item.id;
-            const isCheck = item.title === "Check what's finished at home";
             return (
             <article key={item.id} className="shop-row">
               <div className="shop-line">
@@ -3493,11 +3472,6 @@ export default function App() {
                     {item.location ? ` · 📍 ${item.location}` : ""}
                   </span>
                 </button>
-                {!isCheck && (
-                  <button className="shop-icon" aria-label={`Find best price for ${item.title}`}
-                    aria-expanded={expanded}
-                    onClick={() => setExpandedShopId(expanded ? "" : item.id)}>🔎</button>
-                )}
                 <button type="button" className="edit-btn" aria-label={`Edit ${item.title}`}
                   title="Edit item"
                   onClick={() => {
@@ -3525,18 +3499,6 @@ export default function App() {
                     onChange={next => void assignOwner(item, next)} />
                   {item.actionNeeded && item.actionNeeded !== "Buy" && <p className="tiny-note">{item.actionNeeded}</p>}
                   <LocationLink location={item.location} className="meta" />
-                  {!isCheck && (
-                    <div className="price-sheet">
-                      <p className="note">Best price for “{priceSearchTerm(item.title)}”:</p>
-                      <div className="price-links">
-                        {priceCheckLinks(item.title).map(link => (
-                          <a key={link.label} href={link.href} target="_blank" rel="noopener noreferrer">
-                            {link.label} ↗
-                          </a>
-                        ))}
-                      </div>
-                    </div>
-                  )}
                 </div>
               )}
             </article>
