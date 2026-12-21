@@ -13,12 +13,5 @@ spring:
 server:
   port: ${PORT:8080}
 
-# Contract-first API documentation. Swagger UI loads the checked-in
-# OpenAPI contract instead of generating a second, drifting contract
-# from annotations.
-springdoc:
-  api-docs:
-    enabled: false
-  swagger-ui:
-    enabled: true
-    url: /openapi.yaml
+# Swagger UI is a static page at /swagger-ui/index.html loading the
+# checked-in contract at /openapi.yaml.
