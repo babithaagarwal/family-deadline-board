@@ -14,6 +14,14 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 
 class BoardControllerTest {
 
+  @Test
+  void handoffTokenHashIsStableHexAndNotTheToken() {
+    String hash = BoardController.sha256Hex("test-token");
+    assertEquals(64, hash.length());
+    assertEquals(hash, BoardController.sha256Hex("test-token"));
+    assertFalse(hash.contains("test-token"));
+  }
+
   private static BoardItem item() {
     BoardItem item = new BoardItem();
     item.title = "Dentist";

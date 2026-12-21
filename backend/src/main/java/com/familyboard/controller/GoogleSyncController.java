@@ -2,8 +2,11 @@ package com.familyboard.controller;
 
 import com.familyboard.model.BoardItem;
 import com.familyboard.model.Family;
+import com.familyboard.model.GoogleConnection;
 import com.familyboard.repository.BoardItemRepository;
 import com.familyboard.repository.FamilyRepository;
+import com.familyboard.repository.GoogleConnectionRepository;
+import com.familyboard.service.GoogleConnectionService;
 import com.familyboard.service.PushNotificationService;
 import com.familyboard.service.ReminderService;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -24,6 +27,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.net.URI;
+import java.net.URLDecoder;
 import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -55,7 +59,10 @@ import java.util.UUID;
 //
 // OAuth 2.0 authorization-code flow, server-side: the browser is sent to
 // Google consent, Google redirects back to /api/google/callback, and the
-// refresh token is stored on the Family (never returned in API JSON).
+// refresh token is stored on that member's GoogleConnection row (never
+// returned in API JSON). Each family member connects their own Google
+// account; sync reads every connection and dedupes across them, and
+// disconnect removes only that member's connection.
 // POST /api/families/{id}/google/sync reads recent date-and-reminder Gmail
 // messages (only ones not extracted before, capped per sync so the
 // shared Gemini quota stays available for photo reads) and upcoming
@@ -133,6 +140,8 @@ public class GoogleSyncController {
       DateTimeFormatter.ofPattern("EEE MMM d");
 
   private final FamilyRepository families;
+  private final GoogleConnectionRepository googleConnections;
+  private final GoogleConnectionService googleConnectionService;
   private final BoardItemRepository items;
   private final PushNotificationService push;
   private final ReminderService reminders;
@@ -147,6 +156,8 @@ public class GoogleSyncController {
 
   public GoogleSyncController(
       FamilyRepository families,
+      GoogleConnectionRepository googleConnections,
+      GoogleConnectionService googleConnectionService,
       BoardItemRepository items,
       PushNotificationService push,
       ReminderService reminders,
@@ -157,6 +168,8 @@ public class GoogleSyncController {
           String redirectUri,
       @Value("${FRONTEND_URL:https://snapnudge.vercel.app}") String frontendUrl) {
     this.families = families;
+    this.googleConnections = googleConnections;
+    this.googleConnectionService = googleConnectionService;
     this.items = items;
     this.push = push;
     this.reminders = reminders;
@@ -174,20 +187,29 @@ public class GoogleSyncController {
 
   // Step 1: send the browser to Google consent, requesting only the
   // chosen sources' read-only scopes (?sources=gmail / calendar /
-  // gmail,calendar; absent means both, for older links).
+  // gmail,calendar; absent means both, for older links). ?member=
+  // names whose connection this is — each member connects their own
+  // Google account; absent means the first board member (creator).
   @GetMapping("/google/connect")
   public ResponseEntity<?> connect(
       @RequestParam String familyId,
-      @RequestParam(required = false) String sources) {
+      @RequestParam(required = false) String sources,
+      @RequestParam(required = false) String member) {
     if (!configured()) return notConfigured();
     List<String> chosen = sources == null ? ALL_SOURCES : parseSources(sources);
     if (chosen.isEmpty()) {
       return error(HttpStatus.BAD_REQUEST, "Pick Gmail, Calendar, or both");
     }
+    Family family;
     try {
-      families.findById(UUID.fromString(familyId)).orElseThrow();
+      family = families.findById(UUID.fromString(familyId)).orElseThrow();
     } catch (Exception e) {
       return error(HttpStatus.BAD_REQUEST, "Unknown family");
+    }
+    String memberName = resolveMember(family, member);
+    if (memberName == null) {
+      return error(HttpStatus.BAD_REQUEST,
+          "Pick who is connecting — add them as a board member first");
     }
     String url = "https://accounts.google.com/o/oauth2/v2/auth"
         + "?client_id=" + enc(clientId)
@@ -195,14 +217,31 @@ public class GoogleSyncController {
         + "&response_type=code"
         + "&scope=" + enc(scopesFor(chosen))
         + "&access_type=offline"
-        + "&prompt=consent"
-        + "&state=" + enc(familyId + ":" + String.join(",", chosen));
+        // select_account lets the next family member pick THEIR
+        // Google account instead of silently reusing the last one.
+        + "&prompt=" + enc("consent select_account")
+        + "&state=" + enc(familyId + ":" + String.join(",", chosen)
+            + ":" + enc(memberName));
     return ResponseEntity.status(HttpStatus.FOUND)
         .header(HttpHeaders.LOCATION, url).build();
   }
 
+  // Exact board-member spelling for a requested name, the first
+  // member when none was requested, or null when the name is not a
+  // board member (connections belong to members, not free text).
+  private static String resolveMember(Family family, String member) {
+    List<String> members = family.storedMembers();
+    if (member == null || member.isBlank()) {
+      return members.isEmpty() ? "Family" : members.get(0);
+    }
+    for (String name : members) {
+      if (name.equalsIgnoreCase(member.trim())) return name;
+    }
+    return null;
+  }
+
   // Step 2: Google redirects back with ?code&state. Exchange the code,
-  // store the refresh token on the family, bounce back to the app.
+  // store the refresh token on that member's connection, bounce back.
   @GetMapping("/google/callback")
   public ResponseEntity<?> callback(
       @RequestParam(required = false) String code,
@@ -218,12 +257,16 @@ public class GoogleSyncController {
       return redirectFrontend("error", returnedFamilyId);
     }
     try {
-      // state is "familyId:sources" (older connects sent familyId alone,
-      // which meant both sources).
-      String[] parts = state.split(":", 2);
+      // state is "familyId:sources:member" (older connects sent
+      // "familyId:sources" or familyId alone = both, first member).
+      String[] parts = state.split(":", 3);
       List<String> chosen = parts.length > 1 ? parseSources(parts[1]) : ALL_SOURCES;
       if (chosen.isEmpty()) chosen = ALL_SOURCES;
       Family family = families.findById(UUID.fromString(parts[0])).orElseThrow();
+      String requestedMember = parts.length > 2
+          ? URLDecoder.decode(parts[2], StandardCharsets.UTF_8) : null;
+      String memberName = resolveMember(family, requestedMember);
+      if (memberName == null) memberName = resolveMember(family, null);
       JsonNode token = postForm("https://oauth2.googleapis.com/token", Map.of(
           "code", code,
           "client_id", clientId,
@@ -237,12 +280,43 @@ public class GoogleSyncController {
         log.warn("Google callback returned no refresh token");
         return redirectFrontend("error", returnedFamilyId);
       }
-      family.googleRefreshToken = refreshToken;
       // Prefer the scopes Google says were actually granted; fall back
       // to what was requested in state.
       List<String> granted = sourcesFromScopes(token.path("scope").asText(""));
-      family.googleSources = String.join(",", granted.isEmpty() ? chosen : granted);
-      families.save(family);
+      List<String> sources = granted.isEmpty() ? chosen : granted;
+      String account = googleAccount(
+          token.path("access_token").asText(""), sources);
+      // Migrate any legacy family token first so it cannot be
+      // overwritten or double-synced alongside the new row.
+      googleConnectionService.migrateLegacy(family);
+      // Same Google account already connected (maybe under another
+      // member): reuse that row and relabel it, never double-sync.
+      GoogleConnection conn = account == null ? null : googleConnections
+          .findByFamilyIdAndGoogleAccountIgnoreCase(family.id, account)
+          .orElse(null);
+      if (conn == null) {
+        conn = googleConnections
+            .findByFamilyIdAndMemberNameIgnoreCase(family.id, memberName)
+            .orElseGet(GoogleConnection::new);
+      } else if (!conn.memberName.equalsIgnoreCase(memberName)) {
+        // Relabelling this account to the connecting member: drop
+        // any other connection that member already had.
+        googleConnections
+            .findByFamilyIdAndMemberNameIgnoreCase(family.id, memberName)
+            .filter(other -> !other.id.equals(conn.id))
+            .ifPresent(googleConnectionService::disconnect);
+      }
+      String oldToken = conn.refreshToken;
+      conn.familyId = family.id;
+      conn.memberName = memberName;
+      if (account != null) conn.googleAccount = account;
+      conn.refreshToken = refreshToken;
+      conn.sources = String.join(",", sources);
+      googleConnections.save(conn);
+      if (oldToken != null && !oldToken.isBlank()
+          && !oldToken.equals(refreshToken)) {
+        googleConnectionService.revokeToken(oldToken);
+      }
       return redirectFrontend("connected", family.id.toString());
     } catch (Exception e) {
       log.warn("Google callback failed: {}", e.getMessage());
@@ -250,9 +324,35 @@ public class GoogleSyncController {
     }
   }
 
-  // Step 3: read the selected sources, extract proposals, return unsaved.
-  // Optional body: {people: [names], sources: ["gmail"|"calendar"]}.
-  // Without sources, the sources granted at connect time are used.
+  // Which Google account just connected, best-effort from the
+  // granted scopes alone (no extra identity scope): Gmail profile
+  // email, else the primary calendar id (usually the email).
+  private String googleAccount(String accessToken, List<String> sources) {
+    if (accessToken == null || accessToken.isBlank()) return null;
+    try {
+      if (sources.contains("gmail")) {
+        String email = getJson(
+            "https://gmail.googleapis.com/gmail/v1/users/me/profile",
+            accessToken).path("emailAddress").asText("");
+        if (!email.isBlank()) return email.trim().toLowerCase(Locale.ROOT);
+      }
+      if (sources.contains("calendar")) {
+        String id = getJson(
+            "https://www.googleapis.com/calendar/v3/calendars/primary",
+            accessToken).path("id").asText("");
+        if (!id.isBlank()) return id.trim().toLowerCase(Locale.ROOT);
+      }
+    } catch (Exception e) {
+      log.warn("Google account lookup failed: {}", e.getMessage());
+    }
+    return null;
+  }
+
+  // Step 3: read every member connection's selected sources,
+  // extract proposals, return unsaved (deduped across members, so
+  // the same school mail in two inboxes lands once). Optional body:
+  // {people, sources, memberName|connectionId to sync just one}.
+  // Without sources, each connection's granted sources are used.
   @PostMapping("/families/{familyId}/google/sync")
   public ResponseEntity<?> sync(
       @PathVariable UUID familyId,
@@ -260,36 +360,54 @@ public class GoogleSyncController {
     if (!configured()) return notConfigured();
     Family family = families.findById(familyId).orElse(null);
     if (family == null) return error(HttpStatus.NOT_FOUND, "Unknown family");
-    if (family.googleRefreshToken == null || family.googleRefreshToken.isBlank()) {
+    List<GoogleConnection> conns = selectConnections(family, body);
+    if (conns.isEmpty()) {
       return error(HttpStatus.BAD_REQUEST, "Google not connected for this family");
     }
     List<String> people = people(body, family);
-    List<String> stored = parseSources(family.googleSources);
-    List<String> selected = bodySources(body);
-    if (selected == null) selected = stored.isEmpty() ? ALL_SOURCES : stored;
-    if (selected.isEmpty()) {
+    List<String> requested = bodySources(body);
+    if (requested != null && requested.isEmpty()) {
       return error(HttpStatus.BAD_REQUEST, "Pick Gmail, Calendar, or both");
-    }
-    // Never fetch a source that was not granted at connect time; the
-    // family reconnects with it ticked to add it.
-    if (!stored.isEmpty()) {
-      List<String> grantedOnly = new ArrayList<>(selected);
-      grantedOnly.retainAll(stored);
-      if (grantedOnly.isEmpty()) {
-        return error(HttpStatus.BAD_REQUEST,
-            "Reconnect to grant the selected source");
-      }
-      selected = grantedOnly;
     }
     try {
       reminders.cleanupPastClutter(familyId);
-      SyncOutcome outcome = fetchProposals(family, selected, people,
-          boardKeys(familyId), false);
-      log.info("Google sync family={} sources={} counts={} proposals={}",
-          familyId, selected, outcome.counts(), outcome.proposals().size());
+      Set<String> known = boardKeys(familyId);
+      List<Map<String, Object>> proposals = new ArrayList<>();
+      Map<String, Object> counts = new LinkedHashMap<>();
+      boolean anyGranted = false;
+      for (GoogleConnection conn : conns) {
+        List<String> selected = selectedFor(conn, requested);
+        if (selected.isEmpty()) continue;
+        anyGranted = true;
+        try {
+          SyncOutcome outcome = fetchProposals(family, conn, selected,
+              people, known, false);
+          for (Map<String, Object> proposal : outcome.proposals()) {
+            String key = dedupeKey(str(proposal.get("title")),
+                str(proposal.get("date")));
+            if (!str(proposal.get("title")).isBlank()
+                && !str(proposal.get("date")).isBlank()
+                && !known.add(key)) {
+              continue; // same item from another member's account
+            }
+            proposals.add(proposal);
+          }
+          mergeCounts(counts, outcome.counts());
+        } catch (Exception e) {
+          // One member's expired token never blocks the others.
+          log.warn("Google sync failed for member {}: {}",
+              conn.memberName, e.getMessage());
+        }
+      }
+      if (!anyGranted) {
+        return error(HttpStatus.BAD_REQUEST,
+            "Reconnect to grant the selected source");
+      }
+      log.info("Google sync family={} members={} counts={} proposals={}",
+          familyId, conns.size(), counts, proposals.size());
       Map<String, Object> result = new LinkedHashMap<>();
-      result.put("proposals", outcome.proposals());
-      result.put("counts", outcome.counts());
+      result.put("proposals", proposals);
+      result.put("counts", counts);
       return ResponseEntity.ok(result);
     } catch (Exception e) {
       log.warn("Google sync failed: {}", e.getMessage());
@@ -297,11 +415,59 @@ public class GoogleSyncController {
     }
   }
 
+  // Connections to sync: all of them, or just the one named by
+  // connectionId / memberName in the body.
+  private List<GoogleConnection> selectConnections(
+      Family family, Map<String, Object> body) {
+    List<GoogleConnection> conns =
+        googleConnectionService.connectionsFor(family);
+    if (body == null) return conns;
+    String connectionId = str(body.get("connectionId"));
+    String memberName = str(body.get("memberName"));
+    if (connectionId.isBlank() && memberName.isBlank()) return conns;
+    return conns.stream().filter(conn ->
+        conn.id.toString().equals(connectionId)
+            || conn.memberName.equalsIgnoreCase(memberName)).toList();
+  }
+
+  // Sources to read for one connection: requested ∩ granted (never
+  // fetch a source that member did not grant at connect time).
+  private static List<String> selectedFor(GoogleConnection conn,
+                                          List<String> requested) {
+    List<String> granted = conn.sourceList();
+    if (granted.isEmpty()) granted = ALL_SOURCES;
+    if (requested == null) return granted;
+    List<String> selected = new ArrayList<>(requested);
+    selected.retainAll(granted);
+    return selected;
+  }
+
+  @SuppressWarnings("unchecked")
+  private static void mergeCounts(Map<String, Object> into,
+                                  Map<String, Object> from) {
+    from.forEach((source, value) -> {
+      Map<String, Object> add = (Map<String, Object>) value;
+      Map<String, Object> cur = (Map<String, Object>) into.computeIfAbsent(
+          source, k -> new LinkedHashMap<>(Map.of(
+              "found", 0, "kept", 0, "skipped", 0,
+              "reasons", new LinkedHashMap<String, Integer>())));
+      for (String key : List.of("found", "kept", "skipped")) {
+        cur.put(key, ((Number) cur.get(key)).intValue()
+            + ((Number) add.getOrDefault(key, 0)).intValue());
+      }
+      Map<String, Integer> reasons =
+          (Map<String, Integer>) cur.get("reasons");
+      ((Map<String, Integer>) add.getOrDefault("reasons", Map.of()))
+          .forEach((reason, n) -> reasons.merge(reason, n, Integer::sum));
+    });
+  }
+
   // A phone's Sync now / on-open auto-sync saves its items itself, so
-  // it reports back how many it actually added per source (a source
-  // absent from the body was not synced). Stamped server-side so
-  // Settings shows the true latest sync — hourly job included — on
-  // every phone, not just the phone that tapped Sync now.
+  // it reports back how many it actually added — totals per source
+  // plus a per-connection breakdown ({connections: [{connectionId,
+  // gmailAdded, calendarAdded}]}) so each member's row shows their
+  // own last sync. Stamped server-side so Settings tells the same
+  // story on every phone, hourly job included.
   @PostMapping("/families/{familyId}/google/sync-result")
   public ResponseEntity<?> syncResult(
       @PathVariable UUID familyId,
@@ -312,6 +478,22 @@ public class GoogleSyncController {
     Integer calendarAdded = addedCount(body, "calendarAdded");
     if (gmailAdded == null && calendarAdded == null) {
       return error(HttpStatus.BAD_REQUEST, "Nothing synced");
+    }
+    if (body != null && body.get("connections") instanceof List<?> list) {
+      List<GoogleConnection> conns =
+          googleConnectionService.connectionsFor(family);
+      for (Object entry : list) {
+        if (!(entry instanceof Map<?, ?> raw)) continue;
+        @SuppressWarnings("unchecked")
+        Map<String, Object> row = (Map<String, Object>) raw;
+        String connectionId = str(row.get("connectionId"));
+        for (GoogleConnection conn : conns) {
+          if (conn.id.toString().equals(connectionId)) {
+            recordLastSync(conn, addedCount(row, "gmailAdded"),
+                addedCount(row, "calendarAdded"));
+          }
+        }
+      }
     }
     recordLastSync(family, gmailAdded, calendarAdded);
     return ResponseEntity.ok(Map.of(
@@ -331,6 +513,14 @@ public class GoogleSyncController {
     families.save(family);
   }
 
+  private void recordLastSync(GoogleConnection conn, Integer gmailAdded,
+                              Integer calendarAdded) {
+    conn.lastSyncAtMillis = System.currentTimeMillis();
+    conn.lastGmailAdded = gmailAdded;
+    conn.lastCalendarAdded = calendarAdded;
+    googleConnections.save(conn);
+  }
+
   private record SyncOutcome(List<Map<String, Object>> proposals,
                              Map<String, Object> counts) {}
 
@@ -342,12 +532,13 @@ public class GoogleSyncController {
   // first AI-busy failure stops Gmail extraction for this run (those
   // messages stay unseen and retry next sync). Calendar events are
   // parsed directly with no AI call, deduped against the board.
-  private SyncOutcome fetchProposals(Family family, List<String> selected,
+  private SyncOutcome fetchProposals(Family family, GoogleConnection conn,
+                                     List<String> selected,
                                      List<String> people,
                                      Set<String> knownKeys,
                                      boolean background) throws Exception {
     String today = LocalDate.now().toString();
-    String accessToken = refreshAccessToken(family.googleRefreshToken);
+    String accessToken = refreshAccessToken(conn.refreshToken);
     List<Map<String, Object>> proposals = new ArrayList<>();
     Map<String, Object> counts = new LinkedHashMap<>();
     for (String source : ALL_SOURCES) {
@@ -358,7 +549,7 @@ public class GoogleSyncController {
       if ("gmail".equals(source)) {
         List<String> ids = gmailMessageIds(accessToken);
         found = ids.size();
-        Set<String> seen = family.seenGmailIds();
+        Set<String> seen = conn.seenGmailIds();
         boolean seenReset = !seen.contains(SEEN_RESET_MARKER);
         if (seenReset) seen = Set.of();
         List<String> fresh = new ArrayList<>();
@@ -412,8 +603,8 @@ public class GoogleSyncController {
           else reasons.merge(reason, 1, Integer::sum);
         }
         if (!processed.isEmpty()) {
-          family.rememberGmailIds(processed, MAX_SEEN_GMAIL_IDS);
-          families.save(family);
+          conn.rememberGmailIds(processed, MAX_SEEN_GMAIL_IDS);
+          googleConnections.save(conn);
         }
       } else {
         List<String> texts = calendarTexts(accessToken);
@@ -440,6 +631,17 @@ public class GoogleSyncController {
       sourceCounts.put("reasons", reasons);
       counts.put(source, sourceCounts);
     }
+    // Tag whose account each proposal came from (Settings counts,
+    // per-member last-sync). A member's own calendar event with no
+    // named person is theirs, not Everyone's.
+    for (Map<String, Object> proposal : proposals) {
+      proposal.put("memberName", conn.memberName);
+      proposal.put("connectionId", conn.id.toString());
+      if ("calendar".equals(proposal.get("source"))
+          && "Everyone".equals(str(proposal.get("person")))) {
+        proposal.put("person", conn.memberName);
+      }
+    }
     return new SyncOutcome(proposals, counts);
   }
 
@@ -453,56 +655,88 @@ public class GoogleSyncController {
     return keys;
   }
 
-  // Hourly server-side sync for every connected family, so new mail /
-  // calendar items land on the board — and push a notification — even
-  // when nobody opens the app. Same rules as the on-open auto-sync:
-  // title+valid-date items auto-save, duplicates (already on the board
-  // or repeated within this run) are skipped, dateless extractions are
-  // left for a manual Sync now confirm card. One family's failure
-  // (expired token, Google hiccup) never blocks the others. Note the
-  // free Render tier sleeps when idle; the keep-warm ping keeps this
-  // running, otherwise it catches up on the next wake.
+  // Hourly server-side sync for every member connection, so new
+  // mail / calendar items land on the board — and push a
+  // notification — even when nobody opens the app. Same rules as
+  // the on-open auto-sync: title+valid-date items auto-save,
+  // duplicates (already on the board, or the same item from two
+  // members' accounts) are skipped, dateless extractions are left
+  // for a manual Sync now confirm card. One member's failure
+  // (expired token, Google hiccup) never blocks the others. Note
+  // the free Render tier sleeps when idle; the keep-warm ping keeps
+  // this running, otherwise it catches up on the next wake.
   @Scheduled(fixedRate = 3_600_000, initialDelay = 180_000)
   public void scheduledSync() {
     if (!configured()) return;
+    // Migrate legacy family tokens, then sync every family that has
+    // at least one member connection.
     for (Family family : families.findByGoogleRefreshTokenIsNotNull()) {
-      if (family.googleRefreshToken == null
-          || family.googleRefreshToken.isBlank()) continue;
-      try {
-        syncFamilyServerSide(family);
-      } catch (Exception e) {
-        log.warn("Hourly Google sync failed for family {}: {}",
-            family.id, e.getMessage());
-      }
+      googleConnectionService.migrateLegacy(family);
+    }
+    Set<UUID> familyIds = new HashSet<>();
+    for (GoogleConnection conn : googleConnections.findByRefreshTokenIsNotNull()) {
+      if (conn.isConnected()) familyIds.add(conn.familyId);
+    }
+    for (UUID familyId : familyIds) {
+      families.findById(familyId).ifPresent(family -> {
+        try {
+          syncFamilyServerSide(family);
+        } catch (Exception e) {
+          log.warn("Hourly Google sync failed for family {}: {}",
+              family.id, e.getMessage());
+        }
+      });
     }
   }
 
   private void syncFamilyServerSide(Family family) throws Exception {
     reminders.cleanupPastClutter(family.id);
-    List<String> stored = parseSources(family.googleSources);
-    List<String> selected = stored.isEmpty() ? ALL_SOURCES : stored;
     List<String> people = people(null, family);
     Set<String> seen = boardKeys(family.id);
-    // Background: yields AI quota to photo reads (see
-    // ExtractionController); deferred mail retries next hour.
-    SyncOutcome outcome = fetchProposals(family, selected, people, seen, true);
     List<BoardItem> added = new ArrayList<>();
     int gmailAdded = 0;
     int calendarAdded = 0;
-    for (Map<String, Object> proposal : outcome.proposals()) {
-      BoardItem item = toBoardItem(family, proposal, people);
-      if (item == null) continue;
-      String key = dedupeKey(item.title, item.date.toString());
-      if (!seen.add(key)) continue;
-      added.add(items.save(item));
-      if ("gmail".equals(item.source)) gmailAdded++;
-      else if ("calendar".equals(item.source)) calendarAdded++;
+    boolean gmailSynced = false;
+    boolean calendarSynced = false;
+    Map<String, Object> counts = new LinkedHashMap<>();
+    for (GoogleConnection conn :
+        googleConnectionService.connectionsFor(family)) {
+      List<String> selected = selectedFor(conn, null);
+      int connGmail = 0;
+      int connCalendar = 0;
+      try {
+        // Background: yields AI quota to photo reads (see
+        // ExtractionController); deferred mail retries next hour.
+        SyncOutcome outcome =
+            fetchProposals(family, conn, selected, people, seen, true);
+        mergeCounts(counts, outcome.counts());
+        for (Map<String, Object> proposal : outcome.proposals()) {
+          BoardItem item = toBoardItem(family, proposal, people);
+          if (item == null) continue;
+          String key = dedupeKey(item.title, item.date.toString());
+          if (!seen.add(key)) continue;
+          added.add(items.save(item));
+          if ("gmail".equals(item.source)) connGmail++;
+          else if ("calendar".equals(item.source)) connCalendar++;
+        }
+      } catch (Exception e) {
+        log.warn("Hourly Google sync failed for member {}: {}",
+            conn.memberName, e.getMessage());
+        continue;
+      }
+      gmailAdded += connGmail;
+      calendarAdded += connCalendar;
+      gmailSynced |= selected.contains("gmail");
+      calendarSynced |= selected.contains("calendar");
+      recordLastSync(conn,
+          selected.contains("gmail") ? connGmail : null,
+          selected.contains("calendar") ? connCalendar : null);
     }
     recordLastSync(family,
-        selected.contains("gmail") ? gmailAdded : null,
-        selected.contains("calendar") ? calendarAdded : null);
-    log.info("Hourly Google sync family={} sources={} counts={} added={}",
-        family.id, selected, outcome.counts(), added.size());
+        gmailSynced ? gmailAdded : null,
+        calendarSynced ? calendarAdded : null);
+    log.info("Hourly Google sync family={} counts={} added={}",
+        family.id, counts, added.size());
     if (!added.isEmpty()) {
       String title = added.size() == 1
           ? "New on your SnapNudge board"
@@ -592,34 +826,34 @@ public class GoogleSyncController {
     return value == null || value.isBlank() ? null : value;
   }
 
-  // Disconnect (Settings): revoke at Google best-effort, then clear the
-  // stored refresh token + granted sources either way, so auto-sync
-  // stops and the Connect button comes back. Works even if the OAuth
-  // env vars were removed after connecting.
+  // Disconnect (Settings): body {connectionId|memberName} removes
+  // only that member's connection (revoke best-effort); no body
+  // removes every connection (older app versions). Other members
+  // keep syncing either way. Works even if the OAuth env vars were
+  // removed after connecting.
   @PostMapping("/families/{familyId}/google/disconnect")
-  public ResponseEntity<?> disconnect(@PathVariable UUID familyId) {
+  public ResponseEntity<?> disconnect(
+      @PathVariable UUID familyId,
+      @RequestBody(required = false) Map<String, Object> body) {
     Family family = families.findById(familyId).orElse(null);
     if (family == null) return error(HttpStatus.NOT_FOUND, "Unknown family");
-    String refreshToken = family.googleRefreshToken;
-    family.googleRefreshToken = null;
-    family.googleSources = null;
-    family.googleLastSyncAtMillis = null;
-    family.googleLastGmailAdded = null;
-    family.googleLastCalendarAdded = null;
-    family.gmailSeenIdsJson = null;
-    families.save(family);
-    if (refreshToken != null && !refreshToken.isBlank()) {
-      try {
-        postForm("https://oauth2.googleapis.com/revoke",
-            Map.of("token", refreshToken));
-      } catch (Exception e) {
-        // Already cleared locally; Google-side access can also be
-        // removed at myaccount.google.com/permissions.
-        log.warn("Google token revoke failed (cleared locally): {}",
-            e.getMessage());
-      }
+    List<GoogleConnection> targets = selectConnections(family, body);
+    for (GoogleConnection conn : targets) {
+      googleConnectionService.disconnect(conn);
     }
-    return ResponseEntity.ok(Map.of("connected", false));
+    List<GoogleConnection> remaining =
+        googleConnectionService.connectionsFor(family);
+    if (remaining.isEmpty()) {
+      family.googleLastSyncAtMillis = null;
+      family.googleLastGmailAdded = null;
+      family.googleLastCalendarAdded = null;
+      families.save(family);
+    }
+    Map<String, Object> result = new LinkedHashMap<>();
+    result.put("connected", !remaining.isEmpty());
+    result.put("disconnected", targets.stream()
+        .map(conn -> conn.memberName).toList());
+    return ResponseEntity.ok(result);
   }
 
   // Returns true when the item was kept as a proposal. Strictly

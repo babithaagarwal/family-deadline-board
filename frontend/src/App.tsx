@@ -6,11 +6,12 @@ import {
   deleteItem as apiDeleteItem, extractPhoto, extractText, getFamily, joinFamily,
   updateMembers,
   listItems, recoverCode, setRecoveryEmail, toggleDoneItem,
+  createHomeHandoff, redeemHomeHandoff,
   googleConnectUrl, syncGoogle, disconnectGoogle, reportGoogleSyncResult,
   getPushPublicKey, subscribePush, unsubscribePush, sendFeedback,
   listMemberPhotos, setMemberPhoto, deleteMemberPhoto,
   listRoutines, addRoutine, updateRoutine, tickRoutine, deleteRoutine,
-  type ApiBoardItem, type ApiRoutine, type ExtractionDraft, type GoogleProposal, type GoogleSource,
+  type ApiBoardItem, type ApiRoutine, type ExtractionDraft, type GoogleConnectionSummary, type GoogleProposal, type GoogleSource,
 } from "./api/client";
 
 type Person = string; // a family member name, or "Everyone"
@@ -244,13 +245,42 @@ if (typeof window !== "undefined") {
 // Screen; hidden only then (standalone display mode / iOS
 // navigator.standalone). There is no dismiss — in-app browsers can
 // report minimal-ui, so that must NOT hide it.
-function InstallBanner() {
+function InstallBanner({ familyId = "", inviteCode = "" }: {
+  familyId?: string; inviteCode?: string;
+}) {
   const standalone = window.matchMedia("(display-mode: standalone)").matches
     || (window.navigator as { standalone?: boolean }).standalone === true;
   const [canInstall, setCanInstall] = useState(() => deferredInstallPrompt !== null);
   const [added, setAdded] = useState(appAdded);
   const [showSteps, setShowSteps] = useState(false);
   const [installing, setInstalling] = useState(false);
+  const [handoffReady, setHandoffReady] = useState(false);
+  const [handoffBusy, setHandoffBusy] = useState(false);
+  // Logged in? Mint a one-time handoff token and put it in the URL
+  // BEFORE Add to Home Screen, so the installed app (separate
+  // storage on iOS) opens straight on this board instead of asking
+  // for the family code again. Only on tap — the token link is
+  // private (works once, expires in 7 days), never share it.
+  const prepareHandoff = async () => {
+    if (!familyId || handoffReady || handoffBusy) return;
+    if (new URLSearchParams(window.location.search).get("handoff")) {
+      setHandoffReady(true);
+      return;
+    }
+    setHandoffBusy(true);
+    try {
+      const { token } = await createHomeHandoff(familyId);
+      const url = new URL(window.location.href);
+      url.searchParams.set("handoff", token);
+      window.history.replaceState(window.history.state, "", url.toString());
+      setHandoffReady(true);
+    } catch { /* code fallback shown in steps */ }
+    finally { setHandoffBusy(false); }
+  };
+  const toggleSteps = () => {
+    if (!showSteps) void prepareHandoff();
+    setShowSteps((v) => !v);
+  };
   useEffect(() => {
     const sync = () => {
       setCanInstall(deferredInstallPrompt !== null);
@@ -266,6 +296,7 @@ function InstallBanner() {
     || (/macintosh/i.test(ua) && window.navigator.maxTouchPoints > 1);
   const isAndroid = /android/i.test(ua);
   const install = async () => {
+    void prepareHandoff();
     const promptEvent = deferredInstallPrompt;
     if (!promptEvent || installing) return;
     setInstalling(true);
@@ -318,15 +349,25 @@ function InstallBanner() {
           <>
             <button type="button" className="install-banner-action"
               aria-expanded={showSteps}
-              onClick={() => setShowSteps((s) => !s)}>
-              {showSteps ? "Hide steps" : "Add to Home Screen"}
+              onClick={toggleSteps}>
+              {handoffBusy ? "Preparing your board link…" : showSteps ? "Hide steps" : "Add to Home Screen"}
             </button>
+            {showSteps && familyId && (
+              <span>{handoffReady
+                ? "✓ This page now carries your board — after Add, the Home Screen icon opens it directly, no code again. Don't share this link; it works once."
+                : inviteCode
+                  ? `If it asks for a code, yours is ${inviteCode}`
+                  : "Log in first, then add — so it remembers your board."}</span>
+            )}
+            {showSteps && !familyId && (
+              <span>Tip: create or log in to your board first, then add — the icon will open your board directly, no code again.</span>
+            )}
             {showSteps && (isIOS ? (
               <ol className="install-banner-steps">
                 <li>In Safari, tap <strong>Share</strong> (the box with an arrow).</li>
                 <li>Tap <strong>Add to Home Screen</strong>.</li>
                 <li>Tap <strong>Add</strong> — SnapNudge is now on your Home Screen.</li>
-                <li>Added ✓ Close this browser and open SnapNudge from your Home Screen icon</li>
+                <li>Added ✓ Close this browser and open SnapNudge from your Home Screen icon — your board opens directly.</li>
               </ol>
             ) : isAndroid ? (
               <ol className="install-banner-steps">
@@ -352,7 +393,7 @@ function HowItWorks() {
   const steps: [string, string][] = [
     ["📸 Snap a notice", "Screenshot a school notice, invite, bill or coupon — AI reads the date for you."],
     ["Say it", `Tap Say it and speak: ${VOICE_EXAMPLES}. Events save too.`],
-    ["✉️ Sync Gmail + Calendar", "Connect once — it syncs hourly on its own and notifies you, even when the app is closed. Disconnect anytime in Settings."],
+    ["✉️ Sync Gmail + Calendar", "Each family member connects their own Google account once — it syncs hourly on its own and notifies you, even when the app is closed. Disconnect your own anytime in Settings."],
     ["👨‍👩‍👧‍👦 Shared board", "Everything lands sorted by person, on every family phone. Tap an event's 📍 location to open it in Google Maps."],
     ["🔔 Gentle nudge", "A reminder the day before and 30 minutes before — no nagging."],
     ["🛒 Shopping", "Add what's finished at home and tap Find best price before you buy."],
@@ -459,6 +500,48 @@ const SYNC_KEY = "family-deadline-board-sync-v1";
 const FAMILY_ID_KEY = "family-deadline-board-family-id";
 const INVITE_CODE_KEY = "family-deadline-board-invite-code";
 const FAMILY_NAME_KEY = "family-deadline-board-family-name";
+
+// Persist the board beyond localStorage: a 1-year cookie backup
+// (localStorage can be evicted), so reopening — browser or Home
+// Screen — does not ask for the family code again. iOS installed
+// apps get separate storage entirely; the one-time handoff token
+// in the URL (InstallBanner) covers that first open, then this
+// persistence takes over inside the installed app.
+const FAMILY_COOKIE = "snapnudge-family";
+function persistFamilyCookie(id: string, code: string) {
+  try {
+    const value = encodeURIComponent(JSON.stringify({ id, code }));
+    document.cookie = `${FAMILY_COOKIE}=${value}; max-age=${365 * 24 * 60 * 60}; path=/; SameSite=Lax`
+      + (window.location.protocol === "https:" ? "; Secure" : "");
+  } catch { /* cookie blocked: localStorage still works */ }
+}
+function clearFamilyCookie() {
+  try {
+    document.cookie = `${FAMILY_COOKIE}=; max-age=0; path=/; SameSite=Lax`;
+  } catch { /* ignore */ }
+}
+function loadPersistedFamily(): { id: string; code: string; name: string } {
+  const id = localStorage.getItem(FAMILY_ID_KEY) ?? "";
+  const code = localStorage.getItem(INVITE_CODE_KEY) ?? "";
+  const name = localStorage.getItem(FAMILY_NAME_KEY) ?? "";
+  if (id || code) return { id, code, name };
+  try {
+    const match = document.cookie.match(
+      new RegExp(`(?:^|; )${FAMILY_COOKIE}=([^;]*)`));
+    if (match) {
+      const parsed = JSON.parse(decodeURIComponent(match[1])) as
+        { id?: string; code?: string };
+      if (parsed.id || parsed.code) {
+        // Restore localStorage from the cookie backup.
+        if (parsed.id) localStorage.setItem(FAMILY_ID_KEY, parsed.id);
+        if (parsed.code) localStorage.setItem(INVITE_CODE_KEY, parsed.code);
+        return { id: parsed.id ?? "", code: parsed.code ?? "", name };
+      }
+    }
+  } catch { /* cookie unreadable: start screen */ }
+  return { id: "", code: "", name };
+}
+
 
 // The original Agarwal Pariwar board was created by Babitha, but its
 // stored member order came from a migration/manual adds and put Aarushi
@@ -648,7 +731,7 @@ function LocationLink({ location, className }: { location?: string; className?: 
   );
 }
 
-interface SyncAddedItem { item: BoardItem; source: GoogleSource; }
+interface SyncAddedItem { item: BoardItem; source: GoogleSource; connectionId?: string; memberName?: string; }
 
 // Last completed sync + how many new items it added per source,
 // shown in Settings as one short line. Server-stamped (hourly job
@@ -899,9 +982,10 @@ export default function App() {
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
   }, []);
-  const [familyId, setFamilyId] = useState<string>(() => localStorage.getItem(FAMILY_ID_KEY) ?? "");
-  const [inviteCode, setInviteCode] = useState<string>(() => localStorage.getItem(INVITE_CODE_KEY) ?? "");
-  const [familyName, setFamilyName] = useState<string>(() => localStorage.getItem(FAMILY_NAME_KEY) ?? "");
+  const [persistedFamily] = useState(loadPersistedFamily);
+  const [familyId, setFamilyId] = useState<string>(persistedFamily.id);
+  const [inviteCode, setInviteCode] = useState<string>(persistedFamily.code);
+  const [familyName, setFamilyName] = useState<string>(persistedFamily.name);
   const [items, setItems] = useState<BoardItem[]>(() =>
     familyId ? loadCachedItems(familyId) : []);
   // null = first load in flight, true = synced with backend, false = offline fallback
@@ -928,7 +1012,7 @@ export default function App() {
   const [memberEdits, setMemberEdits] = useState<{ original: string; name: string }[]>([]);
   const [membersBusy, setMembersBusy] = useState(false);
   const [membersError, setMembersError] = useState("");
-  const [startCode, setStartCode] = useState("");
+  const [startCode, setStartCode] = useState(persistedFamily.code);
   const [startEmail, setStartEmail] = useState("");
   const [recoverEmail, setRecoverEmail] = useState("");
   const [recoverBusy, setRecoverBusy] = useState(false);
@@ -1011,10 +1095,6 @@ export default function App() {
     ? "Gmail & Calendar"
     : connectedSources.includes("gmail") ? "Gmail"
     : connectedSources.includes("calendar") ? "Calendar" : "";
-  const missingSource: GoogleSource | null = !googleConnected ? null
-    : connectedSources.length === 1
-      ? (connectedSources[0] === "gmail" ? "calendar" : "gmail")
-      : null;
   const [proposals, setProposals] = useState<GoogleProposal[]>([]);
   const [syncAdded, setSyncAdded] = useState<SyncAddedItem[]>([]);
   const [syncSkippedDuplicates, setSyncSkippedDuplicates] = useState(0);
@@ -1024,6 +1104,21 @@ export default function App() {
   const [lastSync, setLastSync] = useState<LastSyncResult | null>(
     () => loadLastSync(localStorage.getItem(FAMILY_ID_KEY) ?? ""));
   const [googleDisconnectBusy, setGoogleDisconnectBusy] = useState(false);
+  // Per-member Google connections (server-reported). Each member
+  // connects their own account; connectMember picks whose turn it is.
+  const [googleConnections, setGoogleConnections] =
+    useState<GoogleConnectionSummary[]>([]);
+  const [connectMember, setConnectMember] = useState("");
+  // Who the Connect button acts for: the picked member, else the
+  // first member who has not connected yet, else the first member.
+  const connectMemberName = connectMember && members.includes(connectMember)
+    ? connectMember
+    : members.find(m => !googleConnections.some(c => c.memberName === m))
+      ?? members[0] ?? "";
+  const connectMemberConnection = googleConnections.find(
+    c => c.memberName === connectMemberName);
+  const unconnectedMembers = members.filter(
+    m => !googleConnections.some(c => c.memberName === m));
   const googleSyncInFlight = useRef(false);
   // Family id auto-sync already tried for this app open (once per open;
   // the 30-minute throttle below is what persists across opens).
@@ -1080,6 +1175,37 @@ export default function App() {
     recognitionRef.current = null;
   }, []);
 
+  // Server-reported Google state: per-member connections win over
+  // the old single-connection flags (aggregate kept for older
+  // backends / first paint from cache).
+  function applyGoogleState(fam: {
+    googleConnected?: boolean;
+    googleConnectedSources?: GoogleSource[] | null;
+    googleConnections?: GoogleConnectionSummary[] | null;
+    googleLastSyncAtMillis?: number | null;
+    googleLastGmailAdded?: number | null;
+    googleLastCalendarAdded?: number | null;
+  }) {
+    if (Array.isArray(fam.googleConnections)) {
+      setGoogleConnections(fam.googleConnections);
+      setGoogleConnected(fam.googleConnections.length > 0);
+      const sources = [...new Set(
+        fam.googleConnections.flatMap(c => c.sources ?? []))];
+      setConnectedSources(sources);
+    } else if (typeof fam.googleConnected === "boolean") {
+      setGoogleConnected(fam.googleConnected);
+      if (!fam.googleConnected) {
+        setConnectedSources([]);
+        setGoogleConnections([]);
+      } else if (fam.googleConnectedSources?.length) {
+        setConnectedSources(fam.googleConnectedSources);
+      }
+    }
+    const serverSync = serverLastSync(fam);
+    if (serverSync) setLastSync(prev =>
+      !prev || serverSync.at >= prev.at ? serverSync : prev);
+  }
+
   // Returning from Google consent:
   // /?google=connected|error&familyId=<uuid>
   // The callback carries familyId because consent may have started on
@@ -1125,19 +1251,7 @@ export default function App() {
               `snapnudge-members:${fid}`, JSON.stringify(fam.members));
           } catch { /* cache is best-effort */ }
         }
-        if (typeof fam.googleConnected === "boolean") {
-          setGoogleConnected(fam.googleConnected);
-          if (!fam.googleConnected) {
-            setConnectedSources([]);
-          } else if (fam.googleConnectedSources?.length) {
-            setConnectedSources(fam.googleConnectedSources);
-            setSyncGmail(fam.googleConnectedSources.includes("gmail"));
-            setSyncCalendar(fam.googleConnectedSources.includes("calendar"));
-          }
-        }
-        const serverSync = serverLastSync(fam);
-        if (serverSync) setLastSync(prev =>
-          !prev || serverSync.at >= prev.at ? serverSync : prev);
+        applyGoogleState(fam);
       }).catch(() => { /* board still loads by familyId; refresh retries */ });
     }
     if (google === "connected") {
@@ -1159,6 +1273,39 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Home Screen first open: redeem the one-time handoff token the
+  // browser put in the URL before Add to Home Screen, landing
+  // straight on the board — no family code asked again. When this
+  // browser is already logged in, leave the token untouched in the
+  // URL so Add to Home Screen still captures it. Fallback: a saved
+  // family code with no family id auto-joins.
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const handoff = params.get("handoff");
+    if (handoff && !familyId) {
+      void redeemHomeHandoff(handoff).then(fam => {
+        window.history.replaceState(
+          { snapScreen: "board", snapDepth: 0 }, "", window.location.pathname);
+        adoptFamily(fam.id, fam.inviteCode, fam.name ?? "",
+          fam.members ?? [], Boolean(fam.googleConnected));
+        applyGoogleState(fam);
+        setToast("Welcome back ✓ — your board, no code needed");
+      }).catch(() => {
+        window.history.replaceState(
+          { snapScreen: "board", snapDepth: 0 }, "", window.location.pathname);
+        setToast("That link expired — log in with your family code");
+      });
+    } else if (!familyId && inviteCode) {
+      void joinFamily(inviteCode).then(fam => {
+        adoptFamily(fam.id, fam.inviteCode, fam.name ?? "",
+          fam.members ?? [], Boolean(fam.googleConnected));
+        applyGoogleState(fam);
+      }).catch(() => { /* start screen; code prefilled below */ });
+    }
+    // One-shot on first open.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   // Cache items per family for the offline fallback.
   useEffect(() => {
     if (familyId) localStorage.setItem(`${STORAGE_KEY}:${familyId}`, JSON.stringify(items));
@@ -1176,19 +1323,7 @@ export default function App() {
     refreshInFlight.current = true;
     if (!quiet) setSyncing(true);
     void getFamily(fid).then(fam => {
-      if (typeof fam.googleConnected === "boolean") {
-        setGoogleConnected(fam.googleConnected);
-        if (!fam.googleConnected) {
-          setConnectedSources([]);
-        } else if (fam.googleConnectedSources?.length) {
-          setConnectedSources(fam.googleConnectedSources);
-          setSyncGmail(fam.googleConnectedSources.includes("gmail"));
-          setSyncCalendar(fam.googleConnectedSources.includes("calendar"));
-        }
-      }
-      const serverSync = serverLastSync(fam);
-      if (serverSync) setLastSync(prev =>
-        !prev || serverSync.at >= prev.at ? serverSync : prev);
+      applyGoogleState(fam);
       if (Array.isArray(fam.members)) {
         setMembers(fam.members);
         try {
@@ -1257,8 +1392,9 @@ export default function App() {
     googleConnectedAfter = false,
   ) {
     localStorage.setItem(FAMILY_ID_KEY, id);
-    localStorage.setItem(INVITE_CODE_KEY, code);
+    if (code) localStorage.setItem(INVITE_CODE_KEY, code);
     localStorage.setItem(FAMILY_NAME_KEY, name);
+    persistFamilyCookie(id, code || localStorage.getItem(INVITE_CODE_KEY) || "");
     try {
       localStorage.setItem(`snapnudge-members:${id}`, JSON.stringify(familyMembers));
     } catch { /* cache is best-effort */ }
@@ -1266,7 +1402,7 @@ export default function App() {
     setItems(loadCachedItems(id));
     setRoutines(loadCachedRoutines(id)); setRoutinesOpen(false);
     setMembers(familyMembers); setFilter("All");
-    setGoogleConnected(googleConnectedAfter); setConnectedSources([]);
+    setGoogleConnected(googleConnectedAfter); setConnectedSources([]); setGoogleConnections([]); setConnectMember("");
     setProposals([]); setSyncAdded([]); setLastSync(loadLastSync(id));
     try {
       setMemberPhotos(JSON.parse(
@@ -1571,9 +1707,10 @@ export default function App() {
     localStorage.removeItem(FAMILY_ID_KEY);
     localStorage.removeItem(INVITE_CODE_KEY);
     localStorage.removeItem(FAMILY_NAME_KEY);
+    clearFamilyCookie();
     setFamilyId(""); setInviteCode(""); setFamilyName("");
     setItems([]); setRoutines([]); setMemberPhotos({}); setMembers([]); setFilter("All"); setOnline(null);
-    setGoogleConnected(false); setConnectedSources([]); setProposals([]); setSyncAdded([]); setLastSync(null);
+    setGoogleConnected(false); setConnectedSources([]); setGoogleConnections([]); setConnectMember(""); setProposals([]); setSyncAdded([]); setLastSync(null);
     replaceScreen("board");
   }
   useEffect(() => {
@@ -2158,7 +2295,7 @@ export default function App() {
             source: proposal.source,
           });
           const item = toBoardItem(created);
-          added.push({ item, source: proposal.source });
+          added.push({ item, source: proposal.source, connectionId: proposal.connectionId, memberName: proposal.memberName });
           seen.add(key);
         } catch {
           // Keep it as a confirm card so Add can be retried.
@@ -2190,7 +2327,20 @@ export default function App() {
         try {
           localStorage.setItem(`snapnudge-last-sync:${familyId}`, JSON.stringify(result));
         } catch { /* storage full/blocked: server stamp still lands */ }
-        void reportGoogleSyncResult(familyId, addedBySource)
+        // Per-connection breakdown so each member's Settings row
+        // shows their own last sync, not the family total.
+        const perConnection = [...new Set(
+          added.map(a => a.connectionId).filter(Boolean) as string[])]
+          .map(connectionId => ({
+            connectionId,
+            ...(syncedSources.includes("gmail") ? { gmailAdded:
+              added.filter(a => a.connectionId === connectionId
+                && a.source === "gmail").length } : {}),
+            ...(syncedSources.includes("calendar") ? { calendarAdded:
+              added.filter(a => a.connectionId === connectionId
+                && a.source === "calendar").length } : {}),
+          }));
+        void reportGoogleSyncResult(familyId, addedBySource, perConnection)
           .then(({ googleLastSyncAtMillis }) => {
             const stamped = {
               ...result,
@@ -2240,19 +2390,29 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [familyId, googleConnected, online]);
 
-  async function handleDisconnectGoogle() {
+  // Disconnect ONE member's connection; everyone else keeps syncing.
+  async function handleDisconnectGoogle(conn?: GoogleConnectionSummary) {
     if (!familyId || googleDisconnectBusy) return;
-    if (!window.confirm("Disconnect Google? Hourly sync and its notifications stop until you connect again. Items already on the board stay.")) return;
+    const who = conn ? `${conn.memberName}'s Google` : "Google";
+    if (!window.confirm(`Disconnect ${who}? Their hourly sync stops until they connect again. Other members keep syncing, and items already on the board stay.`)) return;
     setGoogleDisconnectBusy(true);
     try {
-      await disconnectGoogle(familyId);
-      setGoogleConnected(false); setConnectedSources([]);
-      setProposals([]); setSyncAdded([]); setSyncSkippedDuplicates(0);
-      setGoogleSyncedOnce(false); setGoogleSyncError(""); setLastSync(null);
-      localStorage.removeItem(`snapnudge-last-sync:${familyId}`);
-      localStorage.removeItem(`snapnudge-google-autosync:${familyId}`);
-      autoSyncAttemptedFor.current = "";
-      setToast("Google disconnected ✓");
+      const result = await disconnectGoogle(familyId, conn?.id);
+      const remaining = conn
+        ? googleConnections.filter(c => c.id !== conn.id) : [];
+      setGoogleConnections(remaining);
+      setGoogleConnected(result.connected && remaining.length > 0);
+      setConnectedSources([...new Set(remaining.flatMap(c => c.sources))]);
+      if (remaining.length === 0) {
+        setProposals([]); setSyncAdded([]); setSyncSkippedDuplicates(0);
+        setGoogleSyncedOnce(false); setLastSync(null);
+        localStorage.removeItem(`snapnudge-last-sync:${familyId}`);
+        localStorage.removeItem(`snapnudge-google-autosync:${familyId}`);
+        autoSyncAttemptedFor.current = "";
+      }
+      setGoogleSyncError("");
+      setToast(`${who} disconnected ✓`);
+      void refreshItems(familyId, true);
     } catch {
       setToast("Couldn't disconnect — board may be waking up. Try again in a minute.");
     } finally { setGoogleDisconnectBusy(false); }
@@ -2285,7 +2445,7 @@ export default function App() {
       });
       const item = toBoardItem(created);
       setItems(prev => [...prev, item]);
-      setSyncAdded(prev => [...prev, { item, source: proposal.source }]);
+      setSyncAdded(prev => [...prev, { item, source: proposal.source, connectionId: proposal.connectionId, memberName: proposal.memberName }]);
       setOnline(true);
       setProposals(prev => prev.filter((_, i) => i !== index));
       setToast(`Added ✓ ${d.title} — reminder set day before + 30 min before`);
@@ -2704,6 +2864,67 @@ export default function App() {
     </div>
   );
 
+  // Per-member Google connections: who is connected (account,
+  // sources, own last sync) with disconnect for that member only.
+  const googleConnectionsList = googleConnections.length > 0 && (
+    <div className="google-connections">
+      {googleConnections.map(conn => (
+        <div key={conn.id} className="google-connection-row">
+          <div>
+            <strong>✓ {conn.memberName}</strong>
+            <span className="meta">
+              {conn.googleAccount ? `${conn.googleAccount} · ` : ""}
+              {conn.sources.map(src => src === "gmail" ? "✉️ Gmail" : "📅 Calendar").join(" + ")}
+              {conn.lastSyncAtMillis ? ` · Last sync ${new Date(conn.lastSyncAtMillis).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}` : ""}
+            </span>
+          </div>
+          <button type="button" className="link danger-link"
+            disabled={googleDisconnectBusy}
+            onClick={() => void handleDisconnectGoogle(conn)}>
+            Disconnect
+          </button>
+        </div>
+      ))}
+      <p className="note">Each member connects their own Google account. Sync reads all of them hourly; duplicates land once. Disconnecting removes only that member.</p>
+    </div>
+  );
+  // Who is connecting + source ticks + Connect/Reconnect for them.
+  const googleConnectPicker = (
+    <>
+      {members.length > 0 && (
+        <label>Who is connecting?
+          <select value={connectMemberName}
+            onChange={e => setConnectMember(e.target.value)}>
+            {members.map(m => (
+              <option key={m} value={m}>
+                {m}{googleConnections.some(c => c.memberName === m) ? " ✓ connected" : ""}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      <label className="source-toggle">
+        <input type="checkbox" checked={syncGmail} onChange={e => setSyncGmail(e.target.checked)} />
+        ✉️ Gmail — school notices, bills, coupons, RSVPs
+      </label>
+      <label className="source-toggle">
+        <input type="checkbox" checked={syncCalendar} onChange={e => setSyncCalendar(e.target.checked)} />
+        📅 Google Calendar — upcoming events
+      </label>
+      {googleSources.length === 0 && (
+        <p className="error" role="alert">Pick at least one — Gmail, Calendar, or both.</p>
+      )}
+      <button type="button" className="primary wide"
+        disabled={googleSources.length === 0 || !connectMemberName}
+        onClick={() => { window.location.href = googleConnectUrl(familyId, googleSources, connectMemberName); }}>
+        {connectMemberConnection
+          ? `Reconnect ${connectMemberName} / switch account / change sources`
+          : `Connect ${connectMemberName ? `${connectMemberName}'s ` : ""}${googleSourcesLabel || "Gmail & Calendar"}`}
+      </button>
+      <p className="note">Google will ask which account — pick {connectMemberName ? `${connectMemberName}'s own` : "that member's own"} account. Read-only.</p>
+    </>
+  );
+
   const draftForm = (
     <div className="form">
       {draft.imageUrl && <img className="preview" src={draft.imageUrl} alt="Uploaded notice" />}
@@ -2867,7 +3088,7 @@ export default function App() {
 
       {screen === "board" && (
         <>
-          <InstallBanner />
+          <InstallBanner familyId={familyId} inviteCode={inviteCode} />
           {members.length === 0 && online === true && (
             <section className="install-banner">
               <div className="install-banner-text">
@@ -2895,17 +3116,18 @@ export default function App() {
               {!googleConnected && (
                 <button className="add-pill wide" onClick={() => setScreen("automatic")}>✉️ Sync Gmail/Calendar</button>
               )}
-              {/* Partial connect: offer the missing source on home.
-                  Requests both scopes so the connected one is kept. */}
-              {missingSource && (
-                <button className="add-pill wide"
-                  onClick={() => { window.location.href = googleConnectUrl(familyId, ["gmail", "calendar"]); }}>
-                  ✉️ Connect {missingSource === "gmail" ? "Gmail" : "Calendar"}
+              {/* Some members connected, others not yet: each member
+                  connects their own account from the sync screen. */}
+              {googleConnected && unconnectedMembers.length > 0 && (
+                <button className="add-pill wide" onClick={() => setScreen("automatic")}>
+                  ✉️ Connect {unconnectedMembers[0]}'s Gmail/Calendar
                 </button>
               )}
             </div>
             {googleConnected && (
-              <p className="note google-home-note">✓ {connectedLabel || "Gmail/Calendar"} connected — syncs hourly and notifies you, even when the app is closed</p>
+              <p className="note google-home-note">✓ {googleConnections.length > 0
+                ? googleConnections.map(c => c.memberName).join(", ")
+                : connectedLabel || "Gmail/Calendar"} connected — syncs hourly and notifies you, even when the app is closed</p>
             )}
             {voiceNote && <p className="note" role="status">{voiceNote}</p>}
             <input ref={fileRef} type="file" accept="image/*" multiple hidden onChange={e => void onPhotos(e.target.files)} />
@@ -3435,41 +3657,17 @@ export default function App() {
         <section>
           <button className="link" onClick={goBoard}>← Board</button>
           <h2>Automatic sync</h2>
-          <p className="note">Connect <strong>once</strong> — after that SnapNudge <strong>syncs hourly on its own and sends a notification when something new lands, even when the app is closed</strong> (it also checks when you open the app), no button to tap. Pick <strong>Gmail only, Calendar only, or both</strong> — read-only, and Google only asks for what you tick. Items with a title and date <strong>auto-save to the board</strong> (duplicates skipped); anything missing a title or date waits below for Add or Dismiss on a manual Sync now. Disconnect anytime in Settings.</p>
+          <p className="note"><strong>Each family member connects their own Google account once</strong> — after that SnapNudge <strong>syncs everyone's hourly on its own and sends a notification when something new lands, even when the app is closed</strong> (it also checks when you open the app). Pick <strong>who is connecting</strong>, then <strong>Gmail only, Calendar only, or both</strong> — read-only, Google only asks for what you tick. Items with a title and date <strong>auto-save to the board</strong> (the same item from two members' accounts lands once); anything missing a title or date waits below for Add or Dismiss on a manual Sync now. Each member can disconnect only their own in Settings.</p>
           <div className="connect-card">
-            <div><strong>✉️ Gmail + 📅 Google Calendar</strong><p>Recent school notices, bills, coupons and RSVPs from Gmail, and upcoming calendar events, land on the board below — only from the sources you tick.</p></div>
-            <label className="source-toggle">
-              <input type="checkbox" checked={syncGmail} onChange={e => setSyncGmail(e.target.checked)} />
-              ✉️ Gmail — school notices, bills, coupons, RSVPs
-            </label>
-            <label className="source-toggle">
-              <input type="checkbox" checked={syncCalendar} onChange={e => setSyncCalendar(e.target.checked)} />
-              📅 Google Calendar — upcoming events
-            </label>
-            {googleSources.length === 0 && (
-              <p className="error" role="alert">Pick at least one — Gmail, Calendar, or both.</p>
-            )}
-            {googleConnected ? (
-              <button className="primary" disabled={googleSyncing || googleSources.length === 0} onClick={() => void handleGoogleSync()}>
-                {googleSyncing ? `Reading ${googleSourcesLabel}…` : "Sync now"}
-              </button>
-            ) : (
-              <button className="primary" disabled={googleSources.length === 0} onClick={() => { window.location.href = googleConnectUrl(familyId, googleSources); }}>
-                Connect {googleSourcesLabel || "Gmail & Calendar"}
+            <div><strong>✉️ Gmail + 📅 Google Calendar</strong><p>Recent school notices, bills, coupons and RSVPs from Gmail, and upcoming calendar events, land on the board below — from every connected member's account.</p></div>
+            {googleConnectionsList}
+            {googleConnectPicker}
+            {googleConnected && (
+              <button className="wide" disabled={googleSyncing} onClick={() => void handleGoogleSync()}>
+                {googleSyncing ? "Reading everyone's Gmail/Calendar…" : "Sync now (everyone)"}
               </button>
             )}
-            {googleConnected && <span className="badge assigned">✓ Google connected (read-only)</span>}
           </div>
-          {googleConnected && (
-            <>
-              <button className="link" disabled={googleSources.length === 0} onClick={() => { window.location.href = googleConnectUrl(familyId, googleSources); }}>
-                Reconnect / switch Google account / change sources
-              </button>
-              <button className="link" onClick={() => setScreen("settings")}>
-                Disconnect in Settings
-              </button>
-            </>
-          )}
           {googleSyncError && <p className="error" role="alert">{googleSyncError}</p>}
           {googleSyncedOnce && proposals.length === 0 && syncAdded.length === 0 && !googleSyncing && (
             <p className="empty">Nothing new — you're all caught up ✓</p>
@@ -3674,18 +3872,10 @@ export default function App() {
           </details>
 
           <details className="collapse-card">
-            <summary>🔄 Gmail / Calendar sync{googleConnected ? " · Connected" : ""}</summary>
-            <label className="source-toggle">
-              <input type="checkbox" checked={syncGmail} onChange={e => setSyncGmail(e.target.checked)} />
-              ✉️ Gmail — school notices, bills, coupons, RSVPs
-            </label>
-            <label className="source-toggle">
-              <input type="checkbox" checked={syncCalendar} onChange={e => setSyncCalendar(e.target.checked)} />
-              📅 Google Calendar — upcoming events
-            </label>
-            {googleSources.length === 0 && (
-              <p className="error" role="alert">Pick at least one — Gmail, Calendar, or both.</p>
-            )}
+            <summary>🔄 Gmail / Calendar sync{googleConnections.length > 0
+              ? ` · ${googleConnections.map(c => c.memberName).join(", ")} connected`
+              : googleConnected ? " · Connected" : ""}</summary>
+            {googleConnectionsList}
             {googleConnected && lastSync && (
               <p className="note" role="status">
                 Last sync {new Date(lastSync.at).toLocaleString([], {
@@ -3695,32 +3885,16 @@ export default function App() {
                 {lastSync.calendar && <> · 📅 Calendar {lastSync.calendar.added} added</>}
               </p>
             )}
-            {googleConnected ? (
-              <>
-                <button className="wide" disabled={googleSyncing || googleSources.length === 0}
-                  onClick={() => void handleGoogleSync()}>
-                  {googleSyncing ? `Reading ${googleSourcesLabel}…` : "Sync now"}
-                </button>
-                <button className="wide" disabled={googleSources.length === 0}
-                  onClick={() => { window.location.href = googleConnectUrl(familyId, googleSources); }}>
-                  Reconnect / switch account / change sources
-                </button>
-                <button className="wide danger" disabled={googleDisconnectBusy}
-                  onClick={() => void handleDisconnectGoogle()}>
-                  {googleDisconnectBusy ? "Disconnecting…" : "Disconnect Google"}
-                </button>
-              </>
-            ) : (
-              <>
-                <button className="primary wide" disabled={googleSources.length === 0}
-                  onClick={() => { window.location.href = googleConnectUrl(familyId, googleSources); }}>
-                  Connect {googleSourcesLabel || "Gmail & Calendar"}
-                </button>
-                <button className="wide" onClick={() => setScreen("automatic")}>
-                  How automatic sync works
-                </button>
-              </>
+            {googleConnectPicker}
+            {googleConnected && (
+              <button className="wide" disabled={googleSyncing}
+                onClick={() => void handleGoogleSync()}>
+                {googleSyncing ? "Reading everyone's Gmail/Calendar…" : "Sync now (everyone)"}
+              </button>
             )}
+            <button className="wide" onClick={() => setScreen("automatic")}>
+              How automatic sync works
+            </button>
           </details>
 
           <details className="collapse-card">

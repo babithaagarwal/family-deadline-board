@@ -497,3 +497,9 @@ label.routine-reminder-toggle input{width:auto;min-height:0;padding:0}
 .voice-fallback .note{margin:0}
 .row:has(> .voice-fallback){flex-wrap:wrap}
 .shop-hint{margin:2px 0 8px}
+
+/* Per-member Google connections */
+.google-connections { display: flex; flex-direction: column; gap: 8px; margin: 8px 0; }
+.google-connection-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 8px 10px; border: 1px solid var(--border, #e2e8f0); border-radius: 10px; }
+.google-connection-row .meta { display: block; }
+.danger-link { color: #b42318; }
