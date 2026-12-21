@@ -2,13 +2,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import "./styles.css";
 import {
   addItem as apiAddItem, assignItem as apiAssignItem, createFamily,
+  updateItem as apiUpdateItem, updateFamilyName,
   deleteItem as apiDeleteItem, extractPhoto, extractText, getFamily, joinFamily,
   updateMembers,
   listItems, recoverCode, setRecoveryEmail, toggleDoneItem,
   googleConnectUrl, syncGoogle, disconnectGoogle, reportGoogleSyncResult,
   getPushPublicKey, subscribePush, unsubscribePush, sendFeedback,
   listMemberPhotos, setMemberPhoto, deleteMemberPhoto,
-  listRoutines, addRoutine, tickRoutine, deleteRoutine,
+  listRoutines, addRoutine, updateRoutine, tickRoutine, deleteRoutine,
   type ApiBoardItem, type ApiRoutine, type ExtractionDraft, type GoogleProposal, type GoogleSource,
 } from "./api/client";
 
@@ -100,6 +101,15 @@ interface SpeechRecognitionLike {
   start: () => void; stop: () => void; abort: () => void;
 }
 type SpeechRecognitionCtor = new () => SpeechRecognitionLike;
+// iPad Safari often exposes webkitSpeechRecognition but then fails
+// (service-not-allowed / no result), and iPadOS reports as MacIntel
+// with touch. Detect it so voice can use single-shot mode and fall
+// back to keyboard dictation instead of dead-ending.
+function isAppleTouchDevice(): boolean {
+  if (typeof navigator === "undefined") return false;
+  return /iPad|iPhone|iPod/.test(navigator.userAgent)
+    || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+}
 function speechRecognitionCtor(): SpeechRecognitionCtor | undefined {
   const w = window as unknown as {
     SpeechRecognition?: SpeechRecognitionCtor;
@@ -941,6 +951,14 @@ export default function App() {
   const [routineDays, setRoutineDays] = useState<number[]>([1, 3, 5]);
   const [routineTime, setRoutineTime] = useState("08:00");
   const [routineReminder, setRoutineReminder] = useState(true);
+  const [editingRoutineId, setEditingRoutineId] = useState("");
+  const [editingItemId, setEditingItemId] = useState("");
+  const [itemEdit, setItemEdit] = useState<Draft>(emptyDraft());
+  const [itemEditBusy, setItemEditBusy] = useState(false);
+  const [itemEditError, setItemEditError] = useState("");
+  const [editingProposalIndex, setEditingProposalIndex] = useState(-1);
+  const [familyNameEdit, setFamilyNameEdit] = useState("");
+  const [familyNameBusy, setFamilyNameBusy] = useState(false);
   const [selectedId, setSelectedId] = useState<string>("");
   const [draft, setDraft] = useState<Draft>(emptyDraft());
   const [extracting, setExtracting] = useState(false);
@@ -1040,19 +1058,24 @@ export default function App() {
   const [boughtOpen, setBoughtOpen] = useState(false);
   const [clearingBought, setClearingBought] = useState(false);
   const [expandedShopId, setExpandedShopId] = useState<string>("");
-  // Left checkbox on a shopping row only selects (visual tick);
-  // the ✓ button on the right is what marks it bought.
-  const [selectedShopIds, setSelectedShopIds] = useState<Set<string>>(new Set());
+  // Left checkbox on a shopping row marks it bought directly
+  // (tap again in Bought to undo) — no separate tick button.
   const [listening, setListening] = useState(false);
   const [voiceStopping, setVoiceStopping] = useState(false);
   const [voiceTranscript, setVoiceTranscript] = useState("");
   const [voiceNote, setVoiceNote] = useState("");
+  // Keyboard-dictation fallback (iPad/iPhone Safari): tap the field,
+  // tap the keyboard microphone, dictate, then Add.
+  const [voiceFallbackOpen, setVoiceFallbackOpen] = useState(false);
+  const [voiceFallbackText, setVoiceFallbackText] = useState("");
+  const voiceTimeoutRef = useRef<number | null>(null);
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
   const finalTranscriptRef = useRef("");
   const interimTranscriptRef = useRef("");
 
   // Don't leave the microphone running if the app unmounts.
   useEffect(() => () => {
+    if (voiceTimeoutRef.current !== null) window.clearTimeout(voiceTimeoutRef.current);
     recognitionRef.current?.abort();
     recognitionRef.current = null;
   }, []);
@@ -1475,6 +1498,7 @@ export default function App() {
   // original name so a rename can carry items/photos over.
   useEffect(() => {
     if (screen === "menu") {
+      setFamilyNameEdit(familyName);
       setMemberEdits(orderedMembers.length > 0
         ? orderedMembers.map(m => ({ original: m, name: m }))
         : [{ original: "", name: "" }]);
@@ -1518,6 +1542,11 @@ export default function App() {
         ...i, person: remap(i.person) ?? "Everyone",
         assignedTo: remapAssignees(i.assignedTo),
       })));
+      setRoutines(prev => prev.map(r => ({
+        ...r, person: remap(r.person) ?? "Everyone",
+      })));
+      if (!saved.includes(routinePerson)) setRoutinePerson("Everyone");
+      if (!saved.includes(shopBuyer) && shopBuyer !== "Everyone") setShopBuyer("Everyone");
       setMemberPhotos(prev => {
         const photos: Record<string, string> = {};
         for (const [person, photo] of Object.entries(prev)) {
@@ -1586,6 +1615,22 @@ export default function App() {
   const routinesDoneToday = routinesDueToday
     .filter(r => r.lastDoneDate === todayStr).length;
 
+  function startEditRoutine(routine: Routine) {
+    setEditingRoutineId(routine.id);
+    setRoutineTitle(routine.title);
+    setRoutinePerson(PEOPLE.includes(routine.person) ? routine.person : "Everyone");
+    setRoutineKind(routine.kind);
+    setRoutineSchedule(routine.schedule);
+    setRoutineDays(routine.daysOfWeek.length > 0 ? routine.daysOfWeek : [1, 3, 5]);
+    setRoutineTime(routine.time ?? "");
+    setRoutineReminder(routine.reminder);
+    setRoutinesOpen(true);
+  }
+  function cancelEditRoutine() {
+    setEditingRoutineId("");
+    setRoutineTitle("");
+  }
+
   async function handleAddRoutine() {
     const title = routineTitle.trim();
     if (!title) { setToast("Give the routine a name first"); return; }
@@ -1594,20 +1639,40 @@ export default function App() {
     }
     if (!familyId || routineBusy) return;
     setRoutineBusy(true);
+    const payload = {
+      title, person: routinePerson, kind: routineKind,
+      schedule: routineSchedule,
+      daysOfWeek: routineSchedule === "weekly"
+        ? [...routineDays].sort((a, b) => a - b).join(",") : undefined,
+      time: routineTime || undefined, reminder: routineReminder,
+    };
     try {
-      const created = await addRoutine(familyId, {
-        title, person: routinePerson, kind: routineKind,
-        schedule: routineSchedule,
-        daysOfWeek: routineSchedule === "weekly"
-          ? [...routineDays].sort((a, b) => a - b).join(",") : undefined,
-        time: routineTime || undefined, reminder: routineReminder,
-      });
-      setRoutines(prev => [...prev, toRoutine(created)]);
+      if (editingRoutineId && isUuid(editingRoutineId)) {
+        const saved = await updateRoutine(editingRoutineId, payload);
+        setRoutines(prev => prev.map(r =>
+          r.id === editingRoutineId ? toRoutine(saved) : r));
+        setToast(`Routine saved ✓ ${title}`);
+      } else if (editingRoutineId) {
+        // Offline-only routine: edit the local copy.
+        setRoutines(prev => prev.map(r => r.id === editingRoutineId ? {
+          ...r, title, person: routinePerson, kind: routineKind,
+          schedule: routineSchedule,
+          daysOfWeek: routineSchedule === "weekly" ? [...routineDays] : [],
+          time: routineTime || undefined, reminder: routineReminder,
+        } : r));
+        setToast(`Routine saved ✓ ${title}`);
+      } else {
+        const created = await addRoutine(familyId, payload);
+        setRoutines(prev => [...prev, toRoutine(created)]);
+        setToast(`Routine added ✓ ${title}`);
+      }
+      setEditingRoutineId("");
       setRoutineTitle("");
-      setToast(`Routine added ✓ ${title}`);
       setOnline(true);
     } catch {
-      setToast("Couldn't add the routine — board may be waking up, try again");
+      setToast(editingRoutineId
+        ? "Couldn't save the routine — board may be waking up, try again"
+        : "Couldn't add the routine — board may be waking up, try again");
     } finally { setRoutineBusy(false); }
   }
 
@@ -1639,6 +1704,7 @@ export default function App() {
 
   async function handleDeleteRoutine(routine: Routine) {
     if (!window.confirm(`Delete routine "${routine.title}"?`)) return;
+    if (editingRoutineId === routine.id) cancelEditRoutine();
     setRoutines(prev => prev.filter(r => r.id !== routine.id));
     setToast("Routine deleted");
     if (!isUuid(routine.id)) return;
@@ -1783,12 +1849,34 @@ export default function App() {
     }
   }
   async function saveConfirmDraft() {
+    if (editingProposalIndex >= 0) {
+      const proposal = proposals[editingProposalIndex];
+      if (!draft.title.trim()) { setToast("Give it a title first"); return; }
+      const saved = await saveDraft(draft, false, { stay: true });
+      if (saved && proposal) {
+        setProposals(prev => prev.filter((_, i) => i !== editingProposalIndex));
+        setSyncAdded(prev => [...prev, { item: saved, source: proposal.source }]);
+      }
+      setEditingProposalIndex(-1);
+      setDraft(emptyDraft()); setExtractNote("");
+      replaceScreen("automatic");
+      if (saved) setToast(`Added ✓ ${saved.title} — reminder set day before + 30 min before`);
+      return;
+    }
     if (confirmQueue.length === 0) { await saveDraft(); return; }
     if (!draft.title.trim()) { setToast("Give it a title first"); return; }
     const saved = await saveDraft(draft, false, { stay: true });
     if (saved) advanceConfirmQueue(`Saved ✓ ${saved.title}`);
   }
   function discardConfirmDraft() {
+    if (editingProposalIndex >= 0) {
+      // Cancelling an edit keeps the proposal untouched below.
+      setEditingProposalIndex(-1);
+      setDraft(emptyDraft()); setExtractNote("");
+      replaceScreen("automatic");
+      setToast("Edit cancelled — item still needs a check");
+      return;
+    }
     if (confirmQueue.length === 0) {
       setDraft(emptyDraft()); setExtractNote(""); replaceScreen("board");
       return;
@@ -1888,6 +1976,94 @@ export default function App() {
 
   function updateItem(id: string, patch: Partial<BoardItem>) {
     setItems(prev => prev.map(i => (i.id === id ? { ...i, ...patch } : i)));
+  }
+
+  // Edit everywhere: board items, shopping items (incl. bought and
+  // check reminders) and sync-added items all open this same form.
+  function startEditItem(item: BoardItem) {
+    setEditingItemId(item.id);
+    setItemEditError("");
+    setItemEdit({
+      title: item.title,
+      person: PEOPLE.includes(item.person) ? item.person : "Everyone",
+      hosts: item.hosts ?? "", category: item.category,
+      date: item.date, time: item.time ?? "",
+      location: item.location ?? "", amount: item.amount ?? "",
+      actionNeeded: item.actionNeeded ?? "",
+      assignedTo: item.assignedTo || "Everyone",
+      sourceText: item.sourceText ?? "",
+    });
+  }
+  function cancelEditItem() {
+    setEditingItemId("");
+    setItemEditError("");
+  }
+  async function saveEditItem(item: BoardItem) {
+    const title = itemEdit.title.trim();
+    if (!title) { setItemEditError("Give it a title first."); return; }
+    if (itemEdit.category !== "shopping" && !isValidIsoDate(itemEdit.date)) {
+      setItemEditError("Pick a date (shopping items can leave it blank).");
+      return;
+    }
+    if (itemEdit.time.trim() && !timeForApi(itemEdit.time)) {
+      setItemEditError("Time should look like 3:00pm or 15:00.");
+      return;
+    }
+    const patch: Partial<BoardItem> = {
+      title, person: itemEdit.person,
+      hosts: itemEdit.hosts.trim() || undefined,
+      category: itemEdit.category, date: itemEdit.date,
+      time: timeForApi(itemEdit.time),
+      location: itemEdit.location.trim() || undefined,
+      amount: itemEdit.amount.trim() || undefined,
+      actionNeeded: itemEdit.actionNeeded.trim() || undefined,
+      assignedTo: itemEdit.assignedTo || "Everyone",
+    };
+    setItemEditBusy(true); setItemEditError("");
+    try {
+      if (isUuid(item.id)) {
+        const saved = await apiUpdateItem(item.id, {
+          title, person: itemEdit.person, hosts: itemEdit.hosts.trim(),
+          category: itemEdit.category, date: itemEdit.date,
+          time: timeForApi(itemEdit.time) ?? "",
+          location: itemEdit.location.trim(), amount: itemEdit.amount.trim(),
+          actionNeeded: itemEdit.actionNeeded.trim(),
+          assignedTo: itemEdit.assignedTo || "Everyone",
+        });
+        updateItem(item.id, toBoardItem(saved));
+        setSyncAdded(prev => prev.map(a => a.item.id === item.id
+          ? { ...a, item: toBoardItem(saved) } : a));
+        setOnline(true);
+      } else {
+        updateItem(item.id, patch);
+      }
+      setEditingItemId("");
+      setToast(`Saved ✓ ${title}`);
+    } catch (e) {
+      // Keep the form open with the typed values — nothing is lost.
+      setOnline(false);
+      setItemEditError(e instanceof Error && e.message && !e.message.startsWith("API ")
+        ? e.message
+        : "Couldn't save — the board may be waking up. Your edits are still here; try Save again.");
+    } finally { setItemEditBusy(false); }
+  }
+
+  async function handleSaveFamilyName() {
+    const name = familyNameEdit.trim();
+    if (!name || familyNameBusy) return;
+    setFamilyNameBusy(true);
+    try {
+      const fam = await updateFamilyName(familyId, name);
+      const saved = fam.name ?? name;
+      setFamilyName(saved);
+      setFamilyNameEdit(saved);
+      try { localStorage.setItem(FAMILY_NAME_KEY, saved); } catch { /* best-effort */ }
+      setOnline(true);
+      setToast("Board name saved ✓");
+    } catch {
+      setOnline(false);
+      setToast("Couldn't save the board name — board may be waking up, try again");
+    } finally { setFamilyNameBusy(false); }
   }
 
   // Mutations go to the backend when the item exists there (UUID id);
@@ -2119,6 +2295,14 @@ export default function App() {
     }
   }
 
+  function editProposal(proposal: GoogleProposal, index: number) {
+    setEditingProposalIndex(index);
+    setConfirmQueue([]);
+    setDraft(draftFromExtraction(proposal, PEOPLE));
+    setExtractNote("");
+    setScreen("confirm");
+  }
+
   async function addShoppingItem() {
     const name = shopName.trim();
     if (!name) { setToast("What do you need to buy?"); return; }
@@ -2265,25 +2449,80 @@ export default function App() {
       .replace(/\s+/g, " ").trim();
   }
 
+  function clearVoiceTimeout() {
+    if (voiceTimeoutRef.current !== null) {
+      window.clearTimeout(voiceTimeoutRef.current);
+      voiceTimeoutRef.current = null;
+    }
+  }
+
+  // iPad/iPhone Safari voice recognition is unreliable even when the
+  // API exists, so every failure lands here instead of dead-ending:
+  // dictate with the keyboard microphone into a field, then Add runs
+  // the exact same command handling as a heard transcript.
+  function openVoiceFallback(note?: string) {
+    clearVoiceTimeout();
+    recognitionRef.current = null;
+    finalTranscriptRef.current = "";
+    interimTranscriptRef.current = "";
+    setVoiceTranscript("");
+    setListening(false);
+    setVoiceStopping(false);
+    setVoiceFallbackOpen(true);
+    setVoiceNote(note ?? (isAppleTouchDevice()
+      ? "Say it doesn't work in iPad/iPhone Safari — tap the box below, tap the 🎤 microphone on your keyboard, and dictate instead."
+      : "Voice isn't available in this browser — tap the box below and type or dictate with your keyboard microphone."));
+  }
+
+  function submitVoiceFallback() {
+    const text = voiceFallbackText.trim();
+    if (!text) return;
+    setVoiceFallbackText("");
+    setVoiceFallbackOpen(false);
+    void handleVoice(text);
+  }
+
   function startVoice() {
     if (recognitionRef.current) return;
     const Ctor = speechRecognitionCtor();
     if (!Ctor) {
-      setVoiceNote("Voice isn't supported in this browser. On iPhone, Safari voice recognition is limited — try Chrome, or use photo/paste add. You can still type below.");
-      setScreen("add");
+      openVoiceFallback();
       return;
     }
     try {
       const rec = new Ctor();
       rec.lang = "en-US";
       rec.interimResults = true;
-      rec.continuous = true;
+      // Continuous mode is a common iPad Safari failure; single-shot
+      // ends on its own after a pause there. Chrome/Android keep
+      // continuous + explicit Stop.
+      rec.continuous = !isAppleTouchDevice();
       rec.maxAlternatives = 1;
       finalTranscriptRef.current = "";
       interimTranscriptRef.current = "";
       setVoiceTranscript("");
       setVoiceStopping(false);
+      setVoiceFallbackOpen(false);
       recognitionRef.current = rec;
+
+      const finish = () => {
+        if (recognitionRef.current !== rec) return;
+        const transcript = combinedVoiceTranscript();
+        clearVoiceTimeout();
+        recognitionRef.current = null;
+        finalTranscriptRef.current = "";
+        interimTranscriptRef.current = "";
+        setVoiceTranscript("");
+        setListening(false);
+        setVoiceStopping(false);
+        if (transcript) {
+          void handleVoice(transcript);
+        } else {
+          openVoiceFallback(isAppleTouchDevice()
+            ? "Didn't catch that on this iPad/iPhone — tap the box below, tap the 🎤 microphone on your keyboard, and dictate instead."
+            : "Didn't catch that — tap Say it and try again, or type/dictate below.");
+        }
+      };
 
       rec.onresult = e => {
         if (recognitionRef.current !== rec) return;
@@ -2303,38 +2542,36 @@ export default function App() {
       };
       rec.onerror = e => {
         if (recognitionRef.current !== rec || e.error === "aborted") return;
-        // Stop can surface a final error before onend; if we already
-        // heard words, let onend use them instead of losing the command.
-        if (combinedVoiceTranscript()) return;
-        recognitionRef.current = null;
-        setListening(false);
-        setVoiceStopping(false);
-        setVoiceNote("Didn't catch that — check microphone permission and try again.");
-      };
-      rec.onend = () => {
-        if (recognitionRef.current !== rec) return;
-        const transcript = combinedVoiceTranscript();
-        recognitionRef.current = null;
-        finalTranscriptRef.current = "";
-        interimTranscriptRef.current = "";
-        setVoiceTranscript("");
-        setListening(false);
-        setVoiceStopping(false);
-        if (transcript) {
-          void handleVoice(transcript);
-        } else {
-          setVoiceNote("Didn't catch that — tap Say it and try again.");
+        // Heard words still count, even if an error follows them.
+        if (combinedVoiceTranscript()) { finish(); return; }
+        if (e.error === "not-allowed" || e.error === "service-not-allowed"
+            || e.error === "audio-capture" || e.error === "language-not-supported") {
+          try { rec.abort(); } catch { /* already stopped */ }
+          openVoiceFallback(isAppleTouchDevice()
+            ? "Say it is blocked in iPad/iPhone Safari — tap the box below, tap the 🎤 microphone on your keyboard, and dictate instead."
+            : "Microphone is blocked — allow it in the browser, or type/dictate below.");
+          return;
         }
+        // no-speech / network / other: let onend decide (it falls back).
       };
+      rec.onend = finish;
 
       setListening(true);
       setVoiceNote(`Try ${VOICE_EXAMPLES}`);
       rec.start();
+      // iPad Safari can hang listening with no result and no end.
+      clearVoiceTimeout();
+      voiceTimeoutRef.current = window.setTimeout(() => {
+        if (recognitionRef.current !== rec) return;
+        if (combinedVoiceTranscript()) {
+          try { rec.stop(); } catch { finish(); }
+        } else {
+          try { rec.abort(); } catch { /* already stopped */ }
+          openVoiceFallback();
+        }
+      }, 15000);
     } catch {
-      recognitionRef.current = null;
-      setListening(false);
-      setVoiceStopping(false);
-      setVoiceNote("Voice couldn't start — check microphone permission and try again.");
+      openVoiceFallback();
     }
   }
 
@@ -2357,6 +2594,7 @@ export default function App() {
     if (!rec) return;
     // Clear the active recognizer first so its abort/error/end events
     // are ignored and the transcript is definitely discarded.
+    clearVoiceTimeout();
     recognitionRef.current = null;
     finalTranscriptRef.current = "";
     interimTranscriptRef.current = "";
@@ -2382,9 +2620,88 @@ export default function App() {
       </div>
     </div>
   ) : (
-    <button type="button" className="primary big-btn voice-btn" disabled={extracting} onClick={startVoice}>
-      <MicIcon /> Say it
-    </button>
+    <>
+      <button type="button" className="primary big-btn voice-btn" disabled={extracting} onClick={startVoice}>
+        <MicIcon /> Say it
+      </button>
+      {voiceFallbackOpen && (
+        <div className="voice-fallback">
+          <label>🎤 Dictate or type it
+            <input value={voiceFallbackText} autoFocus
+              placeholder='"Dentist tomorrow 3pm" · "Add milk"'
+              aria-label="Dictate or type your command"
+              onChange={e => setVoiceFallbackText(e.target.value)}
+              onKeyDown={e => { if (e.key === "Enter") submitVoiceFallback(); }} />
+          </label>
+          <p className="note">On iPad/iPhone: tap the box, then the 🎤 microphone on the keyboard, and speak.</p>
+          <div className="voice-controls">
+            <button type="button" className="primary" disabled={!voiceFallbackText.trim() || extracting}
+              onClick={submitVoiceFallback}>Add</button>
+            <button type="button" onClick={() => { setVoiceFallbackOpen(false); setVoiceFallbackText(""); }}>
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
+    </>
+  );
+
+  const renderItemEditForm = (item: BoardItem) => (
+    <div className="form item-edit-form">
+      <label>Title<input value={itemEdit.title} maxLength={512}
+        onChange={e => setItemEdit({ ...itemEdit, title: e.target.value })}
+        placeholder="e.g. Milk × 2" /></label>
+      <div className="row">
+        <label>Date{itemEdit.category === "shopping" ? " (optional)" : ""}
+          <input type="date" value={itemEdit.date}
+            onChange={e => setItemEdit({ ...itemEdit, date: e.target.value })} /></label>
+        <label>Time<input value={itemEdit.time}
+          onChange={e => setItemEdit({ ...itemEdit, time: e.target.value })}
+          placeholder="12:15pm" /></label>
+      </div>
+      <div className="row">
+        <label>For whom
+          <select value={itemEdit.person}
+            onChange={e => setItemEdit({ ...itemEdit, person: e.target.value })}>
+            {PEOPLE.map(person => <option key={person}>{person}</option>)}
+          </select>
+        </label>
+        <label>Category
+          <select value={itemEdit.category}
+            onChange={e => setItemEdit({ ...itemEdit, category: e.target.value as Category })}>
+            {CATEGORIES.map(c => <option key={c}>{c}</option>)}
+          </select>
+        </label>
+      </div>
+      <div>
+        <span className="field-label">Assign to (tap one or more)</span>
+        <AssigneeChips people={PEOPLE} value={itemEdit.assignedTo} photos={memberPhotos}
+          ariaLabel="Assign to"
+          onChange={next => setItemEdit({ ...itemEdit, assignedTo: next })} />
+      </div>
+      <label>Action needed<input value={itemEdit.actionNeeded}
+        onChange={e => setItemEdit({ ...itemEdit, actionNeeded: e.target.value })}
+        placeholder="e.g. Pick up early" /></label>
+      <label>Location<input value={itemEdit.location}
+        onChange={e => setItemEdit({ ...itemEdit, location: e.target.value })}
+        placeholder="Venue or address — tap opens Google Maps" /></label>
+      <div className="row">
+        <label>Amount<input value={itemEdit.amount}
+          onChange={e => setItemEdit({ ...itemEdit, amount: e.target.value })}
+          placeholder="$" /></label>
+        <label>Hosts<input value={itemEdit.hosts}
+          onChange={e => setItemEdit({ ...itemEdit, hosts: e.target.value })}
+          placeholder="Host names" /></label>
+      </div>
+      {itemEditError && <p className="error" role="alert">{itemEditError}</p>}
+      <div className="row">
+        <button type="button" className="primary" disabled={itemEditBusy}
+          onClick={() => void saveEditItem(item)}>
+          {itemEditBusy ? "Saving…" : "Save changes"}
+        </button>
+        <button type="button" disabled={itemEditBusy} onClick={cancelEditItem}>Cancel</button>
+      </div>
+    </div>
   );
 
   const draftForm = (
@@ -2611,6 +2928,11 @@ export default function App() {
                 <span key={item.id} className="tobuy-line">
                   <span className="tobuy-name">{item.title}</span>
                   <span className="tobuy-buyer">{assigneeLabel(item.assignedTo)}</span>
+                  <button type="button" className="edit-icon"
+                    aria-label={`Edit ${item.title}`}
+                    onClick={() => { startEditItem(item); setExpandedShopId(item.id); setScreen("shopping"); }}>
+                    ✏️
+                  </button>
                 </span>
               ))}
               {toBuyOpen && toBuyPreview.length > 3 && <span className="tobuy-more">+{toBuyPreview.length - 3} more</span>}
@@ -2686,6 +3008,8 @@ export default function App() {
                           {!due ? " · not today" : ""}
                         </span>
                       </div>
+                      <button className="shop-icon" aria-label={`Edit routine ${routine.title}`}
+                        onClick={() => startEditRoutine(routine)}>✏️</button>
                       <button className="shop-icon danger-icon"
                         aria-label={`Delete routine ${routine.title}`}
                         onClick={() => void handleDeleteRoutine(routine)}>🗑</button>
@@ -2693,6 +3017,7 @@ export default function App() {
                   );
                 })}
                 <div className="routine-add">
+                  <strong>{editingRoutineId ? "✏️ Edit routine" : "Add a routine"}</strong>
                   <div className="chips compact routine-templates" role="group"
                     aria-label="Routine templates">
                     {ROUTINE_KINDS.map(t => (
@@ -2756,8 +3081,13 @@ export default function App() {
                   )}
                   <button className="primary wide" disabled={routineBusy || !routineTitle.trim()}
                     onClick={() => void handleAddRoutine()}>
-                    {routineBusy ? "Adding…" : "Add routine"}
+                    {routineBusy ? "Saving…" : editingRoutineId ? "Save routine" : "Add routine"}
                   </button>
+                  {editingRoutineId && (
+                    <button className="wide" disabled={routineBusy} onClick={cancelEditRoutine}>
+                      Cancel edit
+                    </button>
+                  )}
                   <p className="note routine-note">
                     Reminder pops up on phones with notifications on,
                     at the time you set, until ticked for the day.
@@ -2788,6 +3118,14 @@ export default function App() {
                       {item.actionNeeded && <span className="meta">{item.actionNeeded}</span>}
                       <LocationLink location={item.location} className="meta" />
                     </div>
+                    <button type="button" className="edit-icon card-edit"
+                      aria-label={`Edit ${item.title}`}
+                      onClick={e => {
+                        e.stopPropagation();
+                        startEditItem(item);
+                        setSelectedId(item.id);
+                        setScreen("item");
+                      }}>✏️</button>
                     {parseAssignees(item.assignedTo).length > 0 || item.person === "Everyone"
                       ? <span className="badge assigned">
                           {parseAssignees(item.assignedTo || "Everyone").map(name => (
@@ -2822,7 +3160,7 @@ export default function App() {
             <p>Say {VOICE_EXAMPLES} — or ask "what's due today".</p>
             {voiceButton}
             {voiceNote && <p className="note" role="status">{voiceNote}</p>}
-            <p className="note">Voice uses your browser's speech recognition; the transcript is read by our AI like pasted text. On iPhone Safari this may not work — photo/paste always does.</p>
+            <p className="note">Voice uses your browser's speech recognition; the transcript is read by our AI like pasted text. On iPad/iPhone Safari, Say it falls back to keyboard dictation (🎤 on the keyboard).</p>
           </div>
           <button className="wide" onClick={() => setScreen("shopping")}>🛒 Open shopping list{shoppingOpen > 0 ? ` (${shoppingOpen} to buy)` : ""}</button>
           <label className="block">Or paste the notice text
@@ -2840,7 +3178,7 @@ export default function App() {
       {screen === "confirm" && (
         <section>
           <button className="link" onClick={goBoard}>← Board</button>
-          <h2>Confirm details{confirmQueue.length > 0 ? ` (${confirmQueue.length + 1} to check)` : ""}</h2>
+          <h2>{editingProposalIndex >= 0 ? "Edit details" : "Confirm details"}{confirmQueue.length > 0 ? ` (${confirmQueue.length + 1} to check)` : ""}</h2>
           {extracting ? (
             <p className="note" role="status">⏳ Reading your notice…</p>
           ) : draft.aiRead ? (
@@ -2864,7 +3202,7 @@ export default function App() {
           <button className="primary wide" disabled={extracting} onClick={() => void saveConfirmDraft()}>
             {extracting ? "Reading your notice…" : confirmQueue.length > 0 ? "Save & next photo" : "Save to board"}
           </button>
-          <button className="wide" onClick={discardConfirmDraft}>{confirmQueue.length > 0 ? "Discard & next photo" : "Discard"}</button>
+          <button className="wide" onClick={discardConfirmDraft}>{editingProposalIndex >= 0 ? "Cancel edit" : confirmQueue.length > 0 ? "Discard & next photo" : "Discard"}</button>
         </section>
       )}
 
@@ -2880,6 +3218,14 @@ export default function App() {
           {selected.amount && <p className="meta big">Amount: {selected.amount}</p>}
           {selected.actionNeeded && <p className="meta big">Action: {selected.actionNeeded}</p>}
           {selected.sourceText && <blockquote className="source"><span>Source</span>{selected.sourceText}</blockquote>}
+          {editingItemId === selected.id ? (
+            <>
+              <h3>✏️ Edit item</h3>
+              {renderItemEditForm(selected)}
+            </>
+          ) : (
+            <button className="wide" onClick={() => startEditItem(selected)}>✏️ Edit item</button>
+          )}
           <h3>Assign to (tap one or more)</h3>
           <AssigneeChips people={PEOPLE} value={selected.assignedTo} photos={memberPhotos}
             ariaLabel="Assign to"
@@ -2901,22 +3247,18 @@ export default function App() {
         <section>
           <h2 className="shop-heading">🛒 Shopping</h2>
           <h3>To buy ({shoppingOpen})</h3>
+          <p className="note shop-hint">Tap ☐ when bought — it moves to Bought below.</p>
           <div className="shop-list">
           {shoppingItems.filter(i => !i.done).map(item => {
             const expanded = expandedShopId === item.id;
             const isCheck = item.title === "Check what's finished at home";
-            const selected = selectedShopIds.has(item.id);
             return (
-            <article key={item.id} className={selected ? "shop-row selected" : "shop-row"}>
+            <article key={item.id} className="shop-row">
               <div className="shop-line">
-                <button className={selected ? "shop-check checked" : "shop-check"}
-                  aria-pressed={selected}
-                  aria-label={`${selected ? "Unselect" : "Select"} ${item.title}`}
-                  onClick={() => setSelectedShopIds(prev => {
-                    const next = new Set(prev);
-                    if (next.has(item.id)) next.delete(item.id); else next.add(item.id);
-                    return next;
-                  })}>{selected ? "☑" : "☐"}</button>
+                <button className="shop-check"
+                  aria-label={`Mark ${item.title} bought`}
+                  title="Tap to mark bought"
+                  onClick={() => void toggleDone(item, true)}>☐</button>
                 <button className="shop-main" aria-expanded={expanded}
                   onClick={() => setExpandedShopId(expanded ? "" : item.id)}>
                   <span className="shop-name">{item.title}</span>
@@ -2932,19 +3274,27 @@ export default function App() {
                     aria-expanded={expanded}
                     onClick={() => setExpandedShopId(expanded ? "" : item.id)}>🔎</button>
                 )}
-                <button className="shop-icon tick-icon" aria-label={`Mark ${item.title} bought`}
-                  title="Mark bought"
+                <button className="shop-icon" aria-label={`Edit ${item.title}`}
+                  title="Edit item"
                   onClick={() => {
-                    setSelectedShopIds(prev => {
-                      const next = new Set(prev); next.delete(item.id); return next;
-                    });
-                    void toggleDone(item, true);
-                  }}>✓</button>
+                    startEditItem(item);
+                    setExpandedShopId(item.id);
+                  }}>✏️</button>
                 <button className="shop-icon danger-icon" aria-label={`Delete ${item.title}`}
                   onClick={() => void removeItem(item, true)}>🗑</button>
               </div>
               {expanded && (
                 <div className="shop-expand">
+                  {editingItemId === item.id ? (
+                    <>
+                      <strong>✏️ Edit item</strong>
+                      {renderItemEditForm(item)}
+                    </>
+                  ) : (
+                    <button type="button" className="wide" onClick={() => startEditItem(item)}>
+                      ✏️ Edit item
+                    </button>
+                  )}
                   <span className="field-label">Who buys</span>
                   <AssigneeChips people={PEOPLE} value={item.assignedTo} photos={memberPhotos}
                     ariaLabel={`Buyer for ${item.title}`}
@@ -3054,15 +3404,26 @@ export default function App() {
           {shoppingBought.map(item => (
             <article key={item.id} className="shop-row bought">
               <div className="shop-line">
-                <button className="shop-check checked" aria-label={`Undo bought ${item.title}`}
-                  onClick={() => void toggleDone(item, true)}>✓</button>
+                <button className="shop-check checked"
+                  aria-label={`Mark ${item.title} not bought`}
+                  title="Tap to move back to To buy"
+                  onClick={() => void toggleDone(item, true)}>☑</button>
                 <div className="shop-main static">
                   <span className="shop-name">{item.title}</span>
                   <span className="shop-sub">{item.assignedTo ? assigneeLabel(item.assignedTo) : ""}</span>
                 </div>
+                <button className="shop-icon" aria-label={`Edit ${item.title}`}
+                  title="Edit item"
+                  onClick={() => startEditItem(item)}>✏️</button>
                 <button className="shop-icon danger-icon" aria-label={`Delete ${item.title}`}
                   onClick={() => void removeItem(item, true)}>🗑</button>
               </div>
+              {editingItemId === item.id && (
+                <div className="shop-expand">
+                  <strong>✏️ Edit item</strong>
+                  {renderItemEditForm(item)}
+                </div>
+              )}
             </article>
           ))}
           </div>
@@ -3131,6 +3492,11 @@ export default function App() {
                 <LocationLink location={entry.item.location} className="meta" />
               </div>
               <div className="proposal-actions">
+                <button onClick={() => {
+                  startEditItem(entry.item);
+                  setSelectedId(entry.item.id);
+                  setScreen("item");
+                }}>✏️ Edit</button>
                 <button onClick={() => void undoSyncAdded(entry)}>Undo</button>
               </div>
             </article>
@@ -3151,6 +3517,7 @@ export default function App() {
                 {proposal.sourceText && <span className="meta">“{proposal.sourceText}”</span>}
               </div>
               <div className="proposal-actions">
+                <button onClick={() => editProposal(proposal, index)}>✏️ Edit</button>
                 <button className="primary" onClick={() => void addProposal(proposal, index)}>Add</button>
                 <button onClick={() => setProposals(prev => prev.filter((_, i) => i !== index))}>Dismiss</button>
               </div>
@@ -3172,6 +3539,17 @@ export default function App() {
             <HowItWorks />
           </details>
           <details className="collapse-card"><summary>🏠 Family board photo</summary>
+          <label>Board name
+            <input value={familyNameEdit} maxLength={80} disabled={familyNameBusy}
+              placeholder="e.g. Agarwal Pariwar"
+              onChange={e => setFamilyNameEdit(e.target.value)} />
+          </label>
+          <button type="button" className="primary wide"
+            disabled={familyNameBusy || !familyNameEdit.trim()
+              || familyNameEdit.trim() === familyName}
+            onClick={() => void handleSaveFamilyName()}>
+            {familyNameBusy ? "Saving…" : "Save board name"}
+          </button>
           <article className="card static">
             <div className="card-main"><strong>{familyName || "Family board"}</strong>
               <span className="meta">Tap the photo to add or change it — you can crop and zoom before saving.</span>
