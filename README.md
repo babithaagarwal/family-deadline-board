@@ -107,9 +107,7 @@ whole family by default, school-first, and simple enough to open for
   shows the Later section for events after this week; bought items stay
   collapsed under "Bought (n)" with a Clear bought button, and bought
   items auto-delete a day after being checked off; tapping a row
-  expands buyer chips + "🔎" best-price search links
-  (Google Shopping, Walmart, Target, Amazon; quantity stripped from
-  the title) opening in a new tab to compare price, delivery and pickup
+  expands buyer chips
 - Routines (🔁, collapsed section on Board home): daily/weekly
   medicine, vitamins, pregnancy care, kids' habits and other habits,
   per person, with a time and optional phone-notification reminder
@@ -250,9 +248,6 @@ The frontend talks to the live API by default; override with
       confirm otherwise); "what's due today" / "shopping list" answered
       locally with speech. iOS Safari recognition is spotty — photo and
       paste remain the reliable paths there
-- [x] Price-check links on shopping items: "🔎" on a row opens
-      Google Shopping / Walmart / Target / Amazon search (new tab,
-      quantity stripped) to compare price, delivery and pickup
 - [ ] Budget tracking: amounts already captured from bills (Gmail sync /
       screenshot extraction), receipts and voice ("spent 40 on
       groceries") roll up into a monthly view — spent vs. a monthly
@@ -260,8 +255,6 @@ The frontend talks to the live API by default; override with
       login: cash spending only counts when added by voice/photo/manual
 - [ ] Full in-app price compare: shopping search API showing prices,
       delivery/pickup options and the cheapest pick inside SnapNudge
-      (instead of outbound search links), with affiliate links as a
-      possible revenue path later
 
 ## Status
 
