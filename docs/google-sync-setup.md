@@ -90,15 +90,23 @@ Save Changes — Render redeploys automatically.
 
 ## How it works / privacy
 
-- `GET /api/google/connect?familyId=` → Google consent
-  (`access_type=offline`, `prompt=consent`, `state=familyId`).
+- Each family member connects their OWN Google account:
+  `GET /api/google/connect?familyId=&member=` → Google consent
+  (`access_type=offline`, `prompt=consent select_account` so the next
+  member can pick their account, `state=familyId:sources:member`).
 - `GET /api/google/callback` exchanges the code and stores the refresh
-  token on the family server-side; it is never returned in API JSON.
-- `POST /api/families/{id}/google/disconnect` revokes + clears the
-  stored refresh token and granted sources.
+  token on that member's `GoogleConnection` row server-side; it is
+  never returned in API JSON. The same Google account connected again
+  reuses its row (relabelled) instead of double-syncing. The old
+  single family-level token migrates to the first member on first
+  read/sync.
+- `POST /api/families/{id}/google/disconnect` with `{connectionId}`
+  revokes + deletes only that member's connection; other members
+  keep syncing. Removing a board member also disconnects them.
 - `POST /api/families/{id}/google/sync` refreshes an access token,
   reads Gmail/Calendar, runs each NEW Gmail message (seen message ids
-  are remembered per family and skipped; max 10 new per sync, and the
+  are remembered per connection and skipped; max 10 new per
+  connection per sync, and the
   hourly job yields Gemini quota to photo reads and stops on AI-busy)
   through Gemini extraction, parses Calendar events directly with no
   AI call, drops past-dated extractions, logs
@@ -106,8 +114,9 @@ Save Changes — Render redeploys automatically.
   `{proposals: [{...extraction, source: "gmail"|"calendar"}], counts}`
   unsaved.
 - Mail and events are read only to find dates and reminders and are not stored.
-- Connect is one-time: after consent the backend syncs every
-  connected family hourly on its own — new title+date items save to
+- Connect is one-time per member: after consent the backend syncs
+  every member connection hourly on its own (same item from two
+  members' accounts dedupes to one board item) — new title+date items save to
   the board server-side (duplicates skipped, dateless extractions
   still wait for a manual Sync now confirm card) and a push
   notification goes to subscribed phones, so nobody has to open the
@@ -117,6 +126,6 @@ Save Changes — Render redeploys automatically.
   sync screen and in Settings. (Free Render tier sleeps when idle;
   the keep-warm ping keeps the hourly job running, otherwise it
   catches up on the next wake.)
-- To disconnect: Settings → Disconnect Google (revokes at Google
-  best-effort and clears the stored refresh token + granted sources),
-  or remove access at https://myaccount.google.com/permissions.
+- To disconnect: Settings → Disconnect next to your name (revokes at
+  Google best-effort and deletes only your connection), or remove
+  access at https://myaccount.google.com/permissions.
