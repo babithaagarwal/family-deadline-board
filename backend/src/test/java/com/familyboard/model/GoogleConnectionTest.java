@@ -1,6 +1,5 @@
-package com.familyboard.controller;
+package com.familyboard.model;
 
-import com.familyboard.model.GoogleConnection;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -33,17 +32,17 @@ class GoogleConnectionTest {
 
   @Test
   void seenGmailIdsArePerConnectionAndCapped() {
-    GoogleConnection babitha = new GoogleConnection();
-    GoogleConnection suresh = new GoogleConnection();
-    babitha.rememberGmailIds(List.of("a", "b"), 500);
-    suresh.rememberGmailIds(List.of("a"), 500);
+    GoogleConnection first = new GoogleConnection();
+    GoogleConnection second = new GoogleConnection();
+    first.rememberGmailIds(List.of("a", "b"), 500);
+    second.rememberGmailIds(List.of("a"), 500);
     // Same message id in two mailboxes: seen lists stay separate.
-    assertEquals(2, babitha.seenGmailIds().size());
-    assertEquals(1, suresh.seenGmailIds().size());
+    assertEquals(2, first.seenGmailIds().size());
+    assertEquals(1, second.seenGmailIds().size());
 
-    babitha.rememberGmailIds(
+    first.rememberGmailIds(
         IntStream.range(0, 600).mapToObj(i -> "id" + i).toList(), 500);
-    assertEquals(500, babitha.seenGmailIds().size());
-    assertFalse(babitha.seenGmailIds().contains("a"));
+    assertEquals(500, first.seenGmailIds().size());
+    assertFalse(first.seenGmailIds().contains("a"));
   }
 }

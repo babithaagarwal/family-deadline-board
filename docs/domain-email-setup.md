@@ -3,9 +3,8 @@
 ## Current limit
 Recovery emails send from `onboarding@resend.dev` (Resend test sender).
 That sender only delivers to the Resend account owner's email
-(lr.babitha@gmail.com). Other families' recovery emails will not arrive
-until a custom domain is verified. Verified working for the owner
-on Dec 18, 2026.
+(for example, `owner@example.com`). Other families' recovery emails
+will not arrive until a custom domain is verified.
 
 ## Fix: verify a custom sending domain in Resend
 1. Buy a domain (~$10-15/year), e.g. yourfamilyboard.com or a
@@ -16,7 +15,7 @@ on Dec 18, 2026.
 4. Wait for Resend to show the domain as Verified (usually minutes).
 5. Render -> Web Service family-deadline-board-api -> Environment:
    set MAIL_FROM to an address on the domain, e.g.
-   SnapNudge <hello@yourdomain.com>
+   SnapNudge <hello@example.com>
    (RESEND_API_KEY is already set; do not commit it to git.)
 6. Save env vars; Render redeploys automatically.
 7. Test: create a test family with a NON-owner recovery email,

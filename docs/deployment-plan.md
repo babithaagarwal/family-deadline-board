@@ -14,13 +14,13 @@ members with a code. Each family's data is separate.
 - Notifications: web push + email fallback (day-before + 30 minutes before)
 
 ## Build order
-1. Repo + CI: GitHub repo under babithaagarwal, README, .gitignore
+1. Repo + CI: GitHub repo under the project owner’s account, README, .gitignore
 2. Backend: family/member/item tables, REST CRUD, invite code join
 3. Frontend PWA: board, add, confirm, item, family screens (from prototype)
 4. Extraction endpoint: image/text -> schema JSON -> confirm screen
 5. Auth + per-family data isolation (test: family A cannot see family B)
 6. Deploy backend + frontend, custom domain later
-7. Beta: 10 families (TAM + school parents), watch week-2 second notice
+7. Beta: 10 invited families, watch week-2 second notice
 
 ## Privacy guardrails
 - Kids: first names/nicknames only, no birthdates in v1

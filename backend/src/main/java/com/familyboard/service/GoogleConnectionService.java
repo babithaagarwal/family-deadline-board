@@ -1,5 +1,6 @@
 package com.familyboard.service;
 
+import com.familyboard.dto.FamilyDtos.GoogleConnectionSummary;
 import com.familyboard.model.Family;
 import com.familyboard.model.GoogleConnection;
 import com.familyboard.repository.FamilyRepository;
@@ -12,7 +13,6 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -22,7 +22,7 @@ import org.springframework.stereotype.Service;
 
 // Per-member Google connections: legacy migration, API summaries,
 // member rename/remove carry-over, and token revoke. The sync engine
-// itself stays in GoogleSyncController.
+// itself stays in GoogleSyncService.
 @Service
 public class GoogleConnectionService {
   private static final Logger log =
@@ -77,30 +77,25 @@ public class GoogleConnectionService {
     families.save(family);
   }
 
-  // Fill the transient aggregate + per-member summaries the API
-  // returns on Family (tokens never leave the backend).
-  public Family populate(Family family) {
-    List<GoogleConnection> conns = connectionsFor(family);
-    List<Map<String, Object>> summaries = new ArrayList<>();
-    List<String> allSources = new ArrayList<>();
-    for (GoogleConnection conn : conns) {
-      Map<String, Object> summary = new LinkedHashMap<>();
-      summary.put("id", conn.id.toString());
-      summary.put("memberName", conn.memberName);
-      summary.put("googleAccount", conn.googleAccount);
-      summary.put("sources", conn.sourceList());
-      summary.put("lastSyncAtMillis", conn.lastSyncAtMillis);
-      summary.put("lastGmailAdded", conn.lastGmailAdded);
-      summary.put("lastCalendarAdded", conn.lastCalendarAdded);
-      summaries.add(summary);
+  // API summaries for a family. Refresh tokens and seen-message ids
+  // never leave the backend; only connection state is exposed.
+  public List<GoogleConnectionSummary> summaries(Family family) {
+    return connectionsFor(family).stream()
+        .map(conn -> new GoogleConnectionSummary(
+            conn.id, conn.memberName, conn.googleAccount, conn.sourceList(),
+            conn.lastSyncAtMillis, conn.lastGmailAdded,
+            conn.lastCalendarAdded))
+        .toList();
+  }
+
+  public List<String> connectedSources(Family family) {
+    List<String> sources = new ArrayList<>();
+    for (GoogleConnection conn : connectionsFor(family)) {
       for (String source : conn.sourceList()) {
-        if (!allSources.contains(source)) allSources.add(source);
+        if (!sources.contains(source)) sources.add(source);
       }
     }
-    family.googleConnections = summaries;
-    family.googleConnectedState = !conns.isEmpty();
-    family.googleConnectedSourcesState = allSources;
-    return family;
+    return sources;
   }
 
   // Member edits carry connections along: a rename renames the

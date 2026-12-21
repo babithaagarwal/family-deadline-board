@@ -12,8 +12,8 @@ Add/Dismiss confirm card.
 
 ## 1. Google Cloud project
 
-1. Go to https://console.cloud.google.com/ signed in as
-   lr.babitha@gmail.com.
+1. Go to https://console.cloud.google.com/ signed in as the project
+   owner (for example, `owner@example.com`).
 2. Top bar project picker → **New Project** → name it
    `family-deadline-board` → Create, then select that project.
 
@@ -28,14 +28,16 @@ Add/Dismiss confirm card.
 1. **APIs & Services → OAuth consent screen**.
 2. User type: **External** → Create.
 3. App name: `SnapNudge`. User support email:
-   lr.babitha@gmail.com. Developer contact email: lr.babitha@gmail.com.
+   `owner@example.com`. Developer contact email: `owner@example.com`.
+   Replace both placeholders with the deployment owner’s real contact
+   address in Google Cloud; do not commit that address to this public repo.
    Save and continue.
 4. Scopes: **Add or remove scopes** → add
    `https://www.googleapis.com/auth/gmail.readonly` and
    `https://www.googleapis.com/auth/calendar.readonly`.
    Save and continue.
-5. Test users: **Add users** → lr.babitha@gmail.com (and Suresh's email
-   if he will connect). Save and continue.
+5. Test users: **Add users** → `owner@example.com` (replace with the
+   owner’s Google account, and add Member Two’s email if they will connect). Save and continue.
 6. Leave publishing status as **Testing** for now. In Testing mode only
    listed test users can connect, and Google refresh tokens expire after
    7 days — reconnecting from the app fixes it. Before beta families
@@ -75,7 +77,7 @@ Save Changes — Render redeploys automatically.
 3. Tap **Sync now**. Items come from the last 30 days of
    meaningful Gmail only (bills/payment due, school deadlines/forms,
    appointments, RSVP/sign-ups, deliveries needing action, real
-   coupons only (earned dollar cash/rewards like Kohl's Cash, kept with a check-by date when no expiry is stated, or a coupon/code 40%+ / $-off with expiry; store-credit promos such as Fabletics skipped and auto-deleted),
+   coupons only (earned dollar cash/rewards, kept with a check-by date when no expiry is stated, or a coupon/code 40%+ / $-off with expiry; store-credit promos skipped and auto-deleted),
    real applied-job interviews/action-required with company + date,
    max 50; sales/promos/newsletters/holiday notes, job
    alerts/opportunities, build/deployment/GitHub/Render mail and

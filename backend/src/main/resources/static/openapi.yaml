@@ -1,0 +1,1742 @@
+openapi: 3.0.3
+info:
+  title: SnapNudge API
+  version: 1.0.0
+  description: |
+    Contract-first API for SnapNudge, a family-shared reminder, shopping,
+    and routines board.
+
+    This file is the source of truth for HTTP paths, request DTOs, response
+    DTOs, status codes, and error shapes. Update this contract before changing
+    an endpoint or DTO, then update the controller, service, tests, and
+    frontend client in the same batch. The backend follows the traditional
+    Spring layered architecture: Controller -> Service -> Repository, with
+    DTOs at the API boundary.
+
+    Public-repository rule: examples must stay generic. Do not add real
+    personal names, family names, email addresses, postal addresses, family
+    codes, tokens, or secrets to this contract.
+
+    Access model: creating a board, joining with the family code, or
+    redeeming a Home Screen handoff returns a private family access token.
+    Every board operation requires that token as a Bearer credential. A
+    family id by itself is only an identifier and must not authorize reading
+    or changing a board. Ordinary family responses never include the family
+    code or access token; both are returned only by the session-establishing
+    create, join, and handoff-redeem operations. Family codes and access
+    tokens must never be logged or published.
+  contact:
+    name: SnapNudge maintainers
+servers:
+  - url: https://family-deadline-board-api.onrender.com/api
+    description: Production API
+  - url: http://localhost:8080/api
+    description: Local backend
+security:
+  - familyAccessToken: []
+tags:
+  - name: Families
+    description: Family boards, members, recovery, and Home Screen handoff
+  - name: Board items
+    description: Dated reminders, events, bills, coupons, and shopping items
+  - name: Routines
+    description: Daily and weekly routines with streaks
+  - name: Member photos
+    description: Shared member avatar photos
+  - name: Extraction
+    description: AI extraction drafts from photos and text
+  - name: Google sync
+    description: Read-only Gmail and Google Calendar connection and sync
+  - name: Push
+    description: Web Push subscriptions
+  - name: Feedback
+    description: In-app feedback
+paths:
+  /families:
+    post:
+      tags: [Families]
+      operationId: createFamily
+      security: []
+      summary: Create a family board
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateFamilyRequest'
+            example:
+              name: Example Family
+              recoveryEmail: owner@example.com
+              members: [Member One, Member Two]
+      responses:
+        '201':
+          description: Family board created with a new access token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FamilySessionResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+  /families/recover:
+    post:
+      tags: [Families]
+      operationId: recoverFamilyCode
+      security: []
+      summary: Email the family code to the recovery address on file
+      description: |
+        Always returns the same generic message so callers cannot probe which
+        recovery email addresses exist.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RecoverFamilyCodeRequest'
+      responses:
+        '200':
+          description: Generic recovery message
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
+  /families/join/{code}:
+    get:
+      tags: [Families]
+      operationId: joinFamily
+      security: []
+      summary: Join a family board with its family code
+      parameters:
+        - name: code
+          in: path
+          required: true
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 32
+          description: Private family code. Never publish a real code.
+      responses:
+        '200':
+          description: Family board with a new access token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FamilySessionResponse'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /families/{familyId}:
+    get:
+      tags: [Families]
+      operationId: getFamily
+      summary: Get a family board
+      parameters:
+        - $ref: '#/components/parameters/FamilyId'
+      responses:
+        '200':
+          description: Family board
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FamilyResponse'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    patch:
+      tags: [Families]
+      operationId: renameFamily
+      summary: Rename a family board
+      parameters:
+        - $ref: '#/components/parameters/FamilyId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RenameFamilyRequest'
+      responses:
+        '200':
+          description: Updated family board
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FamilyResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /families/{familyId}/members:
+    patch:
+      tags: [Families]
+      operationId: updateFamilyMembers
+      summary: Add, remove, or rename family members
+      description: |
+        Renames carry over to board items, routines, photos, and Google
+        connections. Removed members' items and routines fall back to
+        Everyone, their photo is deleted, and only their Google connection is
+        disconnected.
+      parameters:
+        - $ref: '#/components/parameters/FamilyId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateMembersRequest'
+            example:
+              members: [Member One, Member Two]
+              renames:
+                Old Label: Member Two
+      responses:
+        '200':
+          description: Updated family board
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FamilyResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /families/{familyId}/recovery-email:
+    patch:
+      tags: [Families]
+      operationId: updateRecoveryEmail
+      summary: Attach, update, or clear the recovery email
+      parameters:
+        - $ref: '#/components/parameters/FamilyId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateRecoveryEmailRequest'
+      responses:
+        '200':
+          description: Updated family board
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FamilyResponse'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /families/{familyId}/home-handoff:
+    post:
+      tags: [Families]
+      operationId: createHomeHandoff
+      summary: Create a one-time Home Screen handoff token
+      description: |
+        The raw token is returned once for the installed-app URL. Only its
+        SHA-256 hash is stored server-side.
+      parameters:
+        - $ref: '#/components/parameters/FamilyId'
+      responses:
+        '200':
+          description: One-time handoff token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HomeHandoffResponse'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /home-handoff/redeem:
+    post:
+      tags: [Families]
+      operationId: redeemHomeHandoff
+      security: []
+      summary: Redeem a one-time Home Screen handoff token
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RedeemHomeHandoffRequest'
+      responses:
+        '200':
+          description: Family board with a new access token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FamilySessionResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /families/{familyId}/invite-code/rotate:
+    post:
+      tags: [Families]
+      operationId: rotateFamilyInviteCode
+      summary: Replace the family code
+      description: |
+        Requires the family access token. Existing signed-in devices keep
+        working; future joins must use the new code. Use this if a family
+        code was shared with the wrong person or shown publicly.
+      parameters:
+        - $ref: '#/components/parameters/FamilyId'
+      responses:
+        '200':
+          description: New family code
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InviteCodeResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /families/{familyId}/items:
+    get:
+      tags: [Board items]
+      operationId: listBoardItems
+      summary: List board and shopping items for a family
+      parameters:
+        - $ref: '#/components/parameters/FamilyId'
+      responses:
+        '200':
+          description: Board items ordered by date and time
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/BoardItemResponse'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    post:
+      tags: [Board items]
+      operationId: createBoardItem
+      summary: Create a board or shopping item
+      parameters:
+        - $ref: '#/components/parameters/FamilyId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateBoardItemRequest'
+            example:
+              title: School form due
+              person: Member Two
+              hosts: ''
+              category: school
+              date: '2027-01-15'
+              time: '09:00'
+              location: Example School
+              amount: ''
+              actionNeeded: Sign and return the form
+              assignedTo: Member One
+              done: false
+              sourceText: School form due January 15
+      responses:
+        '201':
+          description: Created board item
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BoardItemResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /items/{itemId}:
+    patch:
+      tags: [Board items]
+      operationId: updateBoardItem
+      summary: Edit a board or shopping item
+      description: |
+        Absent fields keep their current values. Explicit null or blank
+        clears optional fields. Shopping items may clear the date; other
+        categories require a date. Changing date or time re-arms reminders.
+      parameters:
+        - $ref: '#/components/parameters/ItemId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateBoardItemRequest'
+      responses:
+        '200':
+          description: Updated board item
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BoardItemResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    delete:
+      tags: [Board items]
+      operationId: deleteBoardItem
+      summary: Delete a board or shopping item
+      parameters:
+        - $ref: '#/components/parameters/ItemId'
+      responses:
+        '204':
+          description: Item deleted
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /items/{itemId}/assign:
+    patch:
+      tags: [Board items]
+      operationId: assignBoardItem
+      summary: Assign a board item
+      parameters:
+        - $ref: '#/components/parameters/ItemId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AssignBoardItemRequest'
+      responses:
+        '200':
+          description: Updated board item
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BoardItemResponse'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /items/{itemId}/done:
+    patch:
+      tags: [Board items]
+      operationId: toggleBoardItemDone
+      summary: Toggle done or bought state
+      parameters:
+        - $ref: '#/components/parameters/ItemId'
+      responses:
+        '200':
+          description: Updated board item
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BoardItemResponse'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /families/{familyId}/routines:
+    get:
+      tags: [Routines]
+      operationId: listRoutines
+      summary: List routines for a family
+      parameters:
+        - $ref: '#/components/parameters/FamilyId'
+      responses:
+        '200':
+          description: Routines ordered by time and title
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/RoutineResponse'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    post:
+      tags: [Routines]
+      operationId: createRoutine
+      summary: Create a routine
+      parameters:
+        - $ref: '#/components/parameters/FamilyId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RoutineRequest'
+            example:
+              title: Morning vitamin
+              person: Member One
+              kind: vitamin
+              schedule: daily
+              daysOfWeek: ''
+              time: '08:00'
+              reminder: true
+      responses:
+        '201':
+          description: Created routine
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RoutineResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /routines/{routineId}:
+    patch:
+      tags: [Routines]
+      operationId: updateRoutine
+      summary: Edit a routine without changing streak history
+      parameters:
+        - $ref: '#/components/parameters/RoutineId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RoutineRequest'
+      responses:
+        '200':
+          description: Updated routine
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RoutineResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    delete:
+      tags: [Routines]
+      operationId: deleteRoutine
+      summary: Delete a routine
+      parameters:
+        - $ref: '#/components/parameters/RoutineId'
+      responses:
+        '204':
+          description: Routine deleted
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /routines/{routineId}/tick:
+    patch:
+      tags: [Routines]
+      operationId: tickRoutine
+      summary: Tick or untick a routine for a local date
+      parameters:
+        - $ref: '#/components/parameters/RoutineId'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TickRoutineRequest'
+      responses:
+        '200':
+          description: Updated routine
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RoutineResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /families/{familyId}/photos:
+    get:
+      tags: [Member photos]
+      operationId: listMemberPhotos
+      summary: List member photos by member label
+      parameters:
+        - $ref: '#/components/parameters/FamilyId'
+      responses:
+        '200':
+          description: Map of member label to JPEG data URL
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties:
+                  type: string
+              example:
+                Member One: data:image/jpeg;base64,/9j/4AAQSkZJRg==
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /families/{familyId}/photos/{person}:
+    put:
+      tags: [Member photos]
+      operationId: putMemberPhoto
+      summary: Save a member photo
+      parameters:
+        - $ref: '#/components/parameters/FamilyId'
+        - $ref: '#/components/parameters/Person'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MemberPhotoRequest'
+      responses:
+        '200':
+          description: Photo saved
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MemberPhotoSavedResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    delete:
+      tags: [Member photos]
+      operationId: deleteMemberPhoto
+      summary: Delete a member photo
+      parameters:
+        - $ref: '#/components/parameters/FamilyId'
+        - $ref: '#/components/parameters/Person'
+      responses:
+        '200':
+          description: Photo removed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MemberPhotoRemovedResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /extract/photo:
+    post:
+      tags: [Extraction]
+      operationId: extractPhoto
+      summary: Extract a draft item from a photo or screenshot
+      description: |
+        Returns a draft only; this endpoint never saves a board item.
+        Shopping mode extracts one shopping item from an empty-item or
+        receipt photo.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ExtractPhotoRequest'
+      responses:
+        '200':
+          description: Extraction draft
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExtractionDraftResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /extract/text:
+    post:
+      tags: [Extraction]
+      operationId: extractText
+      summary: Extract a draft item from pasted or spoken text
+      description: Returns a draft only; this endpoint never saves a board item.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ExtractTextRequest'
+            example:
+              text: Dentist tomorrow at 3 pm
+              today: '2027-01-14'
+              people: [Member One, Member Two, Everyone]
+      responses:
+        '200':
+          description: Extraction draft
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExtractionDraftResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /families/{familyId}/google/connect-link:
+    post:
+      tags: [Google sync]
+      operationId: createGoogleConnectLink
+      summary: Create a one-time Google OAuth connect link for one member
+      description: |
+        Requires the family access token. The returned URL contains a
+        short-lived, single-use token instead of exposing the access token
+        or relying on the family id in a browser redirect.
+      parameters:
+        - $ref: '#/components/parameters/FamilyId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GoogleConnectLinkRequest'
+      responses:
+        '200':
+          description: One-time Google connect URL
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GoogleConnectLinkResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /google/connect:
+    get:
+      tags: [Google sync]
+      operationId: connectGoogle
+      security: []
+      summary: Start read-only Google OAuth consent from a one-time link
+      parameters:
+        - name: token
+          in: query
+          required: true
+          schema:
+            type: string
+          description: Short-lived, single-use connect token.
+      responses:
+        '302':
+          description: Redirect to Google OAuth consent
+          headers:
+            Location:
+              description: Google authorization URL
+              schema:
+                type: string
+                format: uri
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /google/callback:
+    get:
+      tags: [Google sync]
+      operationId: googleCallback
+      security: []
+      summary: Complete Google OAuth and redirect back to the frontend
+      parameters:
+        - name: code
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: state
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: error
+          in: query
+          required: false
+          schema:
+            type: string
+      responses:
+        '302':
+          description: Redirect to the frontend with connected or error status
+          headers:
+            Location:
+              description: Frontend redirect URL
+              schema:
+                type: string
+                format: uri
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /families/{familyId}/google/sync:
+    post:
+      tags: [Google sync]
+      operationId: syncGoogle
+      summary: Fetch unsaved Gmail and Calendar proposals
+      description: |
+        Reads every selected member connection, dedupes across members, and
+        returns proposals plus per-source counts. This endpoint does not save
+        proposals; the client decides what to auto-save or confirm.
+      parameters:
+        - $ref: '#/components/parameters/FamilyId'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GoogleSyncRequest'
+      responses:
+        '200':
+          description: Google sync proposals and counts
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GoogleSyncResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /families/{familyId}/google/sync-result:
+    post:
+      tags: [Google sync]
+      operationId: reportGoogleSyncResult
+      summary: Record how many synced items the client added
+      parameters:
+        - $ref: '#/components/parameters/FamilyId'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GoogleSyncResultRequest'
+      responses:
+        '200':
+          description: Recorded sync timestamp
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GoogleSyncResultResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /families/{familyId}/google/disconnect:
+    post:
+      tags: [Google sync]
+      operationId: disconnectGoogle
+      summary: Disconnect one member Google connection or all connections
+      parameters:
+        - $ref: '#/components/parameters/FamilyId'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GoogleDisconnectRequest'
+      responses:
+        '200':
+          description: Disconnect result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GoogleDisconnectResponse'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /push/public-key:
+    get:
+      tags: [Push]
+      operationId: getPushPublicKey
+      summary: Get the VAPID public key
+      responses:
+        '200':
+          description: VAPID public key
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PushPublicKeyResponse'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /push/subscribe:
+    post:
+      tags: [Push]
+      operationId: subscribePush
+      summary: Save or update a Web Push subscription
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PushSubscribeRequest'
+      responses:
+        '200':
+          description: Subscription saved
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PushSubscriptionResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+  /push/unsubscribe:
+    post:
+      tags: [Push]
+      operationId: unsubscribePush
+      summary: Remove a Web Push subscription by endpoint
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PushUnsubscribeRequest'
+      responses:
+        '200':
+          description: Subscription removed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PushSubscriptionResponse'
+  /feedback:
+    post:
+      tags: [Feedback]
+      operationId: sendFeedback
+      security: []
+      summary: Send in-app feedback to the configured recipient
+      description: |
+        The recipient is configured server-side and is never accepted from the
+        client, so this endpoint cannot be used to mail arbitrary addresses.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FeedbackRequest'
+      responses:
+        '200':
+          description: Feedback sent
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FeedbackResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+components:
+  securitySchemes:
+    familyAccessToken:
+      type: http
+      scheme: bearer
+      description: |
+        Private access token returned only when a board is created, joined
+        with its family code, or opened through a Home Screen handoff.
+  parameters:
+    FamilyId:
+      name: familyId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    ItemId:
+      name: itemId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    RoutineId:
+      name: routineId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    Person:
+      name: person
+      in: path
+      required: true
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 50
+      description: Exact board-member label or the reserved family-photo label.
+  responses:
+    BadRequest:
+      description: Invalid request
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    Unauthorized:
+      description: Missing or invalid family access token
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    NotFound:
+      description: Requested resource was not found
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    ServiceUnavailable:
+      description: Required external service is unavailable or not configured
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+  schemas:
+    ErrorResponse:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: string
+          example: Give it a title
+        reason:
+          type: string
+          description: Machine-readable reason for extraction failures.
+          enum: [busy, rejected, unreadable, unavailable, not_configured]
+        retryable:
+          type: boolean
+          description: Whether retrying the same extraction may succeed.
+    MessageResponse:
+      type: object
+      required: [message]
+      properties:
+        message:
+          type: string
+    GoogleSource:
+      type: string
+      enum: [gmail, calendar]
+    GoogleConnectionSummary:
+      type: object
+      required: [id, memberName, sources]
+      properties:
+        id:
+          type: string
+          format: uuid
+        memberName:
+          type: string
+          example: Member One
+        googleAccount:
+          type: string
+          nullable: true
+          format: email
+          example: member.one@example.com
+        sources:
+          type: array
+          items:
+            $ref: '#/components/schemas/GoogleSource'
+        lastSyncAtMillis:
+          type: integer
+          nullable: true
+          format: int64
+        lastGmailAdded:
+          type: integer
+          nullable: true
+        lastCalendarAdded:
+          type: integer
+          nullable: true
+    CreateFamilyRequest:
+      type: object
+      required: [members]
+      properties:
+        name:
+          type: string
+          nullable: true
+          maxLength: 80
+          example: Example Family
+        recoveryEmail:
+          type: string
+          nullable: true
+          format: email
+          maxLength: 254
+          example: owner@example.com
+        members:
+          type: array
+          minItems: 1
+          maxItems: 12
+          items:
+            type: string
+            minLength: 1
+            maxLength: 40
+          example: [Member One, Member Two]
+    FamilyResponse:
+      type: object
+      required: [id, members, googleConnected, googleConnectedSources, googleConnections]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+          nullable: true
+          example: Example Family
+        recoveryEmail:
+          type: string
+          nullable: true
+          format: email
+          example: owner@example.com
+        members:
+          type: array
+          items:
+            type: string
+          example: [Member One, Member Two]
+        googleConnected:
+          type: boolean
+        googleConnectedSources:
+          type: array
+          items:
+            $ref: '#/components/schemas/GoogleSource'
+        googleConnections:
+          type: array
+          items:
+            $ref: '#/components/schemas/GoogleConnectionSummary'
+        googleLastSyncAtMillis:
+          type: integer
+          nullable: true
+          format: int64
+        googleLastGmailAdded:
+          type: integer
+          nullable: true
+        googleLastCalendarAdded:
+          type: integer
+          nullable: true
+    FamilySessionResponse:
+      allOf:
+        - $ref: '#/components/schemas/FamilyResponse'
+        - type: object
+          required: [inviteCode, accessToken]
+          properties:
+            inviteCode:
+              type: string
+              description: |
+                Private family code, returned only when establishing a
+                session. Never publish a real code.
+              example: EXAMPLE1
+            accessToken:
+              type: string
+              description: |
+                Private Bearer token for this device/session. Returned only
+                when establishing a session; never publish a real token.
+              example: example-access-token
+    InviteCodeResponse:
+      type: object
+      required: [inviteCode]
+      properties:
+        inviteCode:
+          type: string
+          description: New private family code. Never publish a real code.
+          example: EXAMPLE2
+    GoogleConnectLinkRequest:
+      type: object
+      required: [sources, memberName]
+      properties:
+        sources:
+          type: array
+          minItems: 1
+          items:
+            $ref: '#/components/schemas/GoogleSource'
+        memberName:
+          type: string
+          minLength: 1
+          maxLength: 40
+          example: Member One
+    GoogleConnectLinkResponse:
+      type: object
+      required: [url, expiresAtMillis]
+      properties:
+        url:
+          type: string
+          format: uri
+        expiresAtMillis:
+          type: integer
+          format: int64
+    RecoverFamilyCodeRequest:
+      type: object
+      required: [email]
+      properties:
+        email:
+          type: string
+          format: email
+          maxLength: 254
+          example: owner@example.com
+    UpdateMembersRequest:
+      type: object
+      required: [members]
+      properties:
+        members:
+          type: array
+          minItems: 1
+          maxItems: 12
+          items:
+            type: string
+            minLength: 1
+            maxLength: 40
+        renames:
+          type: object
+          additionalProperties:
+            type: string
+            maxLength: 40
+          description: Map of old member label to new member label.
+    UpdateRecoveryEmailRequest:
+      type: object
+      properties:
+        email:
+          type: string
+          nullable: true
+          format: email
+          maxLength: 254
+          description: Blank or null clears the recovery email.
+          example: owner@example.com
+    RenameFamilyRequest:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 80
+          example: Example Family
+    HomeHandoffResponse:
+      type: object
+      required: [token, expiresAtMillis]
+      properties:
+        token:
+          type: string
+          description: One-time raw token. Never log or publish it.
+        expiresAtMillis:
+          type: integer
+          format: int64
+    RedeemHomeHandoffRequest:
+      type: object
+      required: [token]
+      properties:
+        token:
+          type: string
+          minLength: 1
+    BoardItemCategory:
+      type: string
+      enum: [school, appointment, bill, coupon, signup, event, shopping, other]
+    CreateBoardItemRequest:
+      type: object
+      required: [title]
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 512
+        person:
+          type: string
+          nullable: true
+          maxLength: 40
+          description: Board-member label or Everyone.
+          example: Member Two
+        hosts:
+          type: string
+          nullable: true
+          maxLength: 512
+          description: Host or organizer label exactly as printed, separate from person.
+          example: Host One and Host Two
+        category:
+          $ref: '#/components/schemas/BoardItemCategory'
+        date:
+          type: string
+          nullable: true
+          format: date
+          description: Required except for shopping items.
+        time:
+          type: string
+          nullable: true
+          pattern: '^([01][0-9]|2[0-3]):[0-5][0-9](:[0-5][0-9])?$'
+          example: '09:00'
+        location:
+          type: string
+          nullable: true
+          maxLength: 255
+        amount:
+          type: string
+          nullable: true
+          maxLength: 255
+        actionNeeded:
+          type: string
+          nullable: true
+          maxLength: 255
+        assignedTo:
+          type: string
+          nullable: true
+          description: Comma-separated member labels, or Everyone.
+          example: Member One,Member Two
+        done:
+          type: boolean
+          default: false
+        sourceText:
+          type: string
+          nullable: true
+          maxLength: 2000
+        source:
+          type: string
+          nullable: true
+          enum: [gmail, calendar, null]
+        confidence:
+          type: number
+          nullable: true
+          minimum: 0
+          maximum: 1
+    UpdateBoardItemRequest:
+      type: object
+      description: |
+        Partial update. Absent fields are unchanged; explicit null or blank
+        clears optional fields.
+      properties:
+        title:
+          type: string
+          nullable: true
+          maxLength: 512
+        person:
+          type: string
+          nullable: true
+          maxLength: 40
+        hosts:
+          type: string
+          nullable: true
+          maxLength: 512
+        category:
+          $ref: '#/components/schemas/BoardItemCategory'
+        date:
+          type: string
+          nullable: true
+          format: date
+        time:
+          type: string
+          nullable: true
+          pattern: '^([01][0-9]|2[0-3]):[0-5][0-9](:[0-5][0-9])?$'
+        location:
+          type: string
+          nullable: true
+          maxLength: 255
+        amount:
+          type: string
+          nullable: true
+          maxLength: 255
+        actionNeeded:
+          type: string
+          nullable: true
+          maxLength: 255
+        assignedTo:
+          type: string
+          nullable: true
+    AssignBoardItemRequest:
+      type: object
+      properties:
+        assignedTo:
+          type: string
+          nullable: true
+          description: Comma-separated member labels, or Everyone.
+          example: Member One
+    BoardItemResponse:
+      type: object
+      required: [id, familyId, title, done]
+      properties:
+        id:
+          type: string
+          format: uuid
+        familyId:
+          type: string
+          format: uuid
+        title:
+          type: string
+        person:
+          type: string
+          nullable: true
+        hosts:
+          type: string
+          nullable: true
+        category:
+          type: string
+          nullable: true
+        date:
+          type: string
+          nullable: true
+          format: date
+        time:
+          type: string
+          nullable: true
+          pattern: '^([01][0-9]|2[0-3]):[0-5][0-9](:[0-5][0-9])?$'
+        location:
+          type: string
+          nullable: true
+        amount:
+          type: string
+          nullable: true
+        actionNeeded:
+          type: string
+          nullable: true
+        assignedTo:
+          type: string
+          nullable: true
+        done:
+          type: boolean
+        doneAt:
+          type: string
+          nullable: true
+          format: date-time
+        sourceText:
+          type: string
+          nullable: true
+        source:
+          type: string
+          nullable: true
+        confidence:
+          type: number
+          nullable: true
+    RoutineKind:
+      type: string
+      enum: [medicine, vitamin, pregnancy, kids, habit, other]
+    RoutineSchedule:
+      type: string
+      enum: [daily, weekly]
+    RoutineRequest:
+      type: object
+      description: |
+        Create requires title. Patch is partial: absent fields keep current
+        values, while streak and last-done history are never client-editable.
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 80
+        person:
+          type: string
+          nullable: true
+          maxLength: 40
+          example: Member One
+        kind:
+          $ref: '#/components/schemas/RoutineKind'
+        schedule:
+          $ref: '#/components/schemas/RoutineSchedule'
+        daysOfWeek:
+          description: |
+            Weekly ISO days, Monday=1 through Sunday=7. Clients may send a
+            comma-separated string or an array of integers.
+          oneOf:
+            - type: string
+              pattern: '^[1-7](,[1-7])*$'
+              example: '1,3,5'
+            - type: array
+              items:
+                type: integer
+                minimum: 1
+                maximum: 7
+            - type: 'null'
+        time:
+          type: string
+          nullable: true
+          pattern: '^([01][0-9]|2[0-3]):[0-5][0-9](:[0-5][0-9])?$'
+          example: '08:00'
+        reminder:
+          type: boolean
+    RoutineResponse:
+      type: object
+      required: [id, familyId, title]
+      properties:
+        id:
+          type: string
+          format: uuid
+        familyId:
+          type: string
+          format: uuid
+        title:
+          type: string
+        person:
+          type: string
+          nullable: true
+        kind:
+          type: string
+          nullable: true
+        schedule:
+          type: string
+          nullable: true
+        daysOfWeek:
+          type: string
+          nullable: true
+          example: '1,3,5'
+        time:
+          type: string
+          nullable: true
+          pattern: '^([01][0-9]|2[0-3]):[0-5][0-9](:[0-5][0-9])?$'
+        reminder:
+          type: boolean
+          nullable: true
+        lastDoneDate:
+          type: string
+          nullable: true
+          format: date
+        streak:
+          type: integer
+          nullable: true
+    TickRoutineRequest:
+      type: object
+      properties:
+        date:
+          type: string
+          nullable: true
+          format: date
+          description: Client local date. Absent means server today.
+    MemberPhotoRequest:
+      type: object
+      required: [photo]
+      properties:
+        photo:
+          type: string
+          maxLength: 300000
+          description: Small JPEG data URL.
+          example: data:image/jpeg;base64,/9j/4AAQSkZJRg==
+    MemberPhotoSavedResponse:
+      type: object
+      required: [person, saved]
+      properties:
+        person:
+          type: string
+          example: Member One
+        saved:
+          type: string
+          enum: ['true']
+    MemberPhotoRemovedResponse:
+      type: object
+      required: [removed]
+      properties:
+        removed:
+          type: string
+          enum: ['true']
+    ExtractPhotoRequest:
+      type: object
+      required: [imageBase64]
+      properties:
+        imageBase64:
+          type: string
+          description: Base64 image data or a data URL.
+        mimeType:
+          type: string
+          example: image/jpeg
+        today:
+          type: string
+          format: date
+          description: Client local date used to resolve relative dates.
+        people:
+          type: array
+          items:
+            type: string
+          example: [Member One, Member Two, Everyone]
+        mode:
+          type: string
+          enum: [shopping]
+          description: Omit for a dated board item; shopping extracts one shopping item.
+    ExtractTextRequest:
+      type: object
+      required: [text]
+      properties:
+        text:
+          type: string
+          minLength: 1
+        today:
+          type: string
+          format: date
+        people:
+          type: array
+          items:
+            type: string
+          example: [Member One, Member Two, Everyone]
+    ExtractionDraftResponse:
+      type: object
+      required: [title, person, hosts, category, date, time, location, amount, actionNeeded, sourceText, confidence]
+      properties:
+        title:
+          type: string
+          description: Exact printed event or item title, including names in the title.
+        person:
+          type: string
+          description: Board-member label or Everyone.
+          example: Everyone
+        hosts:
+          type: string
+          description: Host or organizer label exactly as printed, separate from person.
+          example: Host One and Host Two
+        category:
+          $ref: '#/components/schemas/BoardItemCategory'
+        date:
+          type: string
+          description: ISO date, or empty string when no date applies.
+          example: '2027-01-15'
+        time:
+          type: string
+          description: 24-hour HH:mm, or empty string.
+          example: '18:00'
+        location:
+          type: string
+          example: Example Community Hall
+        amount:
+          type: string
+        actionNeeded:
+          type: string
+        sourceText:
+          type: string
+        confidence:
+          type: number
+          minimum: 0
+          maximum: 1
+        needsConfirm:
+          type: boolean
+    GoogleSyncRequest:
+      type: object
+      properties:
+        people:
+          type: array
+          items:
+            type: string
+          example: [Member One, Member Two, Everyone]
+        sources:
+          type: array
+          items:
+            $ref: '#/components/schemas/GoogleSource'
+        memberName:
+          type: string
+          description: Sync only this member connection.
+          example: Member One
+        connectionId:
+          type: string
+          format: uuid
+          description: Sync only this connection.
+    GoogleProposalResponse:
+      allOf:
+        - $ref: '#/components/schemas/ExtractionDraftResponse'
+        - type: object
+          required: [source]
+          properties:
+            source:
+              $ref: '#/components/schemas/GoogleSource'
+            memberName:
+              type: string
+              example: Member One
+            connectionId:
+              type: string
+              format: uuid
+    GoogleSourceCounts:
+      type: object
+      required: [found, kept, skipped]
+      properties:
+        found:
+          type: integer
+          minimum: 0
+        kept:
+          type: integer
+          minimum: 0
+        skipped:
+          type: integer
+          minimum: 0
+        reasons:
+          type: object
+          additionalProperties:
+            type: integer
+            minimum: 0
+    GoogleSyncResponse:
+      type: object
+      required: [proposals, counts]
+      properties:
+        proposals:
+          type: array
+          items:
+            $ref: '#/components/schemas/GoogleProposalResponse'
+        counts:
+          type: object
+          properties:
+            gmail:
+              $ref: '#/components/schemas/GoogleSourceCounts'
+            calendar:
+              $ref: '#/components/schemas/GoogleSourceCounts'
+    GoogleSyncConnectionResultRequest:
+      type: object
+      required: [connectionId]
+      properties:
+        connectionId:
+          type: string
+          format: uuid
+        gmailAdded:
+          type: integer
+          minimum: 0
+        calendarAdded:
+          type: integer
+          minimum: 0
+    GoogleSyncResultRequest:
+      type: object
+      properties:
+        gmailAdded:
+          type: integer
+          minimum: 0
+        calendarAdded:
+          type: integer
+          minimum: 0
+        connections:
+          type: array
+          items:
+            $ref: '#/components/schemas/GoogleSyncConnectionResultRequest'
+    GoogleSyncResultResponse:
+      type: object
+      required: [googleLastSyncAtMillis]
+      properties:
+        googleLastSyncAtMillis:
+          type: integer
+          format: int64
+    GoogleDisconnectRequest:
+      type: object
+      description: Empty body disconnects every connection for compatibility.
+      properties:
+        connectionId:
+          type: string
+          format: uuid
+        memberName:
+          type: string
+          example: Member One
+    GoogleDisconnectResponse:
+      type: object
+      required: [connected, disconnected]
+      properties:
+        connected:
+          type: boolean
+          description: Whether any connection remains.
+        disconnected:
+          type: array
+          items:
+            type: string
+          example: [Member One]
+    PushPublicKeyResponse:
+      type: object
+      required: [publicKey]
+      properties:
+        publicKey:
+          type: string
+    PushSubscribeRequest:
+      type: object
+      required: [familyId, endpoint]
+      properties:
+        familyId:
+          type: string
+          format: uuid
+        endpoint:
+          type: string
+          format: uri
+          maxLength: 2048
+        p256dh:
+          type: string
+          maxLength: 512
+        auth:
+          type: string
+          maxLength: 512
+        keys:
+          type: object
+          properties:
+            p256dh:
+              type: string
+              maxLength: 512
+            auth:
+              type: string
+              maxLength: 512
+    PushUnsubscribeRequest:
+      type: object
+      required: [endpoint]
+      properties:
+        endpoint:
+          type: string
+          format: uri
+          maxLength: 2048
+    PushSubscriptionResponse:
+      type: object
+      required: [subscribed]
+      properties:
+        subscribed:
+          type: boolean
+    FeedbackRequest:
+      type: object
+      required: [message]
+      properties:
+        message:
+          type: string
+          minLength: 1
+          maxLength: 2000
+        name:
+          type: string
+          maxLength: 100
+          description: Optional sender label supplied by the sender.
+          example: Member One
+        email:
+          type: string
+          format: email
+          maxLength: 254
+          example: sender@example.com
+    FeedbackResponse:
+      type: object
+      required: [sent]
+      properties:
+        sent:
+          type: boolean
