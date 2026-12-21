@@ -3110,7 +3110,7 @@ export default function App() {
             <details className="add-more">
               <summary>More ways to add</summary>
               <p className="note example-line">Try: "Dentist tomorrow 3pm" · "Add milk"</p>
-              <button className="add-pill wide" onClick={() => setScreen("add")}>✏️ Type it</button>
+              <button className="add-pill wide" onClick={() => setScreen("add")}>✎ Type it</button>
             </details>
             <div className="add-pills">
               {!googleConnected && (
@@ -3150,10 +3150,10 @@ export default function App() {
                 <span key={item.id} className="tobuy-line">
                   <span className="tobuy-name">{item.title}</span>
                   <span className="tobuy-buyer">{assigneeLabel(item.assignedTo)}</span>
-                  <button type="button" className="edit-icon"
+                  <button type="button" className="edit-btn"
                     aria-label={`Edit ${item.title}`}
                     onClick={() => { startEditItem(item); setExpandedShopId(item.id); setScreen("shopping"); }}>
-                    ✏️
+                    ✎ Edit
                   </button>
                 </span>
               ))}
@@ -3230,8 +3230,8 @@ export default function App() {
                           {!due ? " · not today" : ""}
                         </span>
                       </div>
-                      <button className="shop-icon" aria-label={`Edit routine ${routine.title}`}
-                        onClick={() => startEditRoutine(routine)}>✏️</button>
+                      <button type="button" className="edit-btn" aria-label={`Edit routine ${routine.title}`}
+                        onClick={() => startEditRoutine(routine)}>✎ Edit</button>
                       <button className="shop-icon danger-icon"
                         aria-label={`Delete routine ${routine.title}`}
                         onClick={() => void handleDeleteRoutine(routine)}>🗑</button>
@@ -3239,7 +3239,7 @@ export default function App() {
                   );
                 })}
                 <div className="routine-add">
-                  <strong>{editingRoutineId ? "✏️ Edit routine" : "Add a routine"}</strong>
+                  <strong>{editingRoutineId ? "✎ Edit routine" : "Add a routine"}</strong>
                   <div className="chips compact routine-templates" role="group"
                     aria-label="Routine templates">
                     {ROUTINE_KINDS.map(t => (
@@ -3340,22 +3340,24 @@ export default function App() {
                       {item.actionNeeded && <span className="meta">{item.actionNeeded}</span>}
                       <LocationLink location={item.location} className="meta" />
                     </div>
-                    <button type="button" className="edit-icon card-edit"
-                      aria-label={`Edit ${item.title}`}
-                      onClick={e => {
-                        e.stopPropagation();
-                        startEditItem(item);
-                        setSelectedId(item.id);
-                        setScreen("item");
-                      }}>✏️</button>
-                    {parseAssignees(item.assignedTo).length > 0 || item.person === "Everyone"
-                      ? <span className="badge assigned">
-                          {parseAssignees(item.assignedTo || "Everyone").map(name => (
-                            <PersonAvatar key={name} name={name} small photo={memberPhotos[name]} />
-                          ))}
-                          ✓ {assigneeLabel(item.assignedTo)}
-                        </span>
-                      : <span className="badge needs">Needs owner</span>}
+                    <div className="card-side">
+                      <button type="button" className="edit-btn"
+                        aria-label={`Edit ${item.title}`}
+                        onClick={e => {
+                          e.stopPropagation();
+                          startEditItem(item);
+                          setSelectedId(item.id);
+                          setScreen("item");
+                        }}>✎ Edit</button>
+                      {parseAssignees(item.assignedTo).length > 0 || item.person === "Everyone"
+                        ? <span className="badge assigned">
+                            {parseAssignees(item.assignedTo || "Everyone").map(name => (
+                              <PersonAvatar key={name} name={name} small photo={memberPhotos[name]} />
+                            ))}
+                            ✓ {assigneeLabel(item.assignedTo)}
+                          </span>
+                        : <span className="badge needs">Needs owner</span>}
+                    </div>
                   </article>
                 ))}
               </section>
@@ -3442,11 +3444,11 @@ export default function App() {
           {selected.sourceText && <blockquote className="source"><span>Source</span>{selected.sourceText}</blockquote>}
           {editingItemId === selected.id ? (
             <>
-              <h3>✏️ Edit item</h3>
+              <h3>✎ Edit item</h3>
               {renderItemEditForm(selected)}
             </>
           ) : (
-            <button className="wide" onClick={() => startEditItem(selected)}>✏️ Edit item</button>
+            <button className="wide" onClick={() => startEditItem(selected)}>✎ Edit item</button>
           )}
           <h3>Assign to (tap one or more)</h3>
           <AssigneeChips people={PEOPLE} value={selected.assignedTo} photos={memberPhotos}
@@ -3496,12 +3498,12 @@ export default function App() {
                     aria-expanded={expanded}
                     onClick={() => setExpandedShopId(expanded ? "" : item.id)}>🔎</button>
                 )}
-                <button className="shop-icon" aria-label={`Edit ${item.title}`}
+                <button type="button" className="edit-btn" aria-label={`Edit ${item.title}`}
                   title="Edit item"
                   onClick={() => {
                     startEditItem(item);
                     setExpandedShopId(item.id);
-                  }}>✏️</button>
+                  }}>✎ Edit</button>
                 <button className="shop-icon danger-icon" aria-label={`Delete ${item.title}`}
                   onClick={() => void removeItem(item, true)}>🗑</button>
               </div>
@@ -3509,12 +3511,12 @@ export default function App() {
                 <div className="shop-expand">
                   {editingItemId === item.id ? (
                     <>
-                      <strong>✏️ Edit item</strong>
+                      <strong>✎ Edit item</strong>
                       {renderItemEditForm(item)}
                     </>
                   ) : (
                     <button type="button" className="wide" onClick={() => startEditItem(item)}>
-                      ✏️ Edit item
+                      ✎ Edit item
                     </button>
                   )}
                   <span className="field-label">Who buys</span>
@@ -3634,15 +3636,15 @@ export default function App() {
                   <span className="shop-name">{item.title}</span>
                   <span className="shop-sub">{item.assignedTo ? assigneeLabel(item.assignedTo) : ""}</span>
                 </div>
-                <button className="shop-icon" aria-label={`Edit ${item.title}`}
+                <button type="button" className="edit-btn" aria-label={`Edit ${item.title}`}
                   title="Edit item"
-                  onClick={() => startEditItem(item)}>✏️</button>
+                  onClick={() => startEditItem(item)}>✎ Edit</button>
                 <button className="shop-icon danger-icon" aria-label={`Delete ${item.title}`}
                   onClick={() => void removeItem(item, true)}>🗑</button>
               </div>
               {editingItemId === item.id && (
                 <div className="shop-expand">
-                  <strong>✏️ Edit item</strong>
+                  <strong>✎ Edit item</strong>
                   {renderItemEditForm(item)}
                 </div>
               )}
@@ -3690,11 +3692,11 @@ export default function App() {
                 <LocationLink location={entry.item.location} className="meta" />
               </div>
               <div className="proposal-actions">
-                <button onClick={() => {
+                <button type="button" className="edit-btn" onClick={() => {
                   startEditItem(entry.item);
                   setSelectedId(entry.item.id);
                   setScreen("item");
-                }}>✏️ Edit</button>
+                }}>✎ Edit</button>
                 <button onClick={() => void undoSyncAdded(entry)}>Undo</button>
               </div>
             </article>
@@ -3715,7 +3717,7 @@ export default function App() {
                 {proposal.sourceText && <span className="meta">“{proposal.sourceText}”</span>}
               </div>
               <div className="proposal-actions">
-                <button onClick={() => editProposal(proposal, index)}>✏️ Edit</button>
+                <button type="button" className="edit-btn" onClick={() => editProposal(proposal, index)}>✎ Edit</button>
                 <button className="primary" onClick={() => void addProposal(proposal, index)}>Add</button>
                 <button onClick={() => setProposals(prev => prev.filter((_, i) => i !== index))}>Dismiss</button>
               </div>
