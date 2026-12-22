@@ -823,7 +823,7 @@ public class GoogleSyncService {
   // Proposal -> board item, mirroring the frontend auto-save mapping.
   // Null when title/date are missing or invalid (confirm-card material,
   // never auto-saved).
-  private BoardItem toBoardItem(Family family, Map<String, Object> proposal,
+  static BoardItem toBoardItem(Family family, Map<String, Object> proposal,
                                 List<String> people) {
     String title = str(proposal.get("title"));
     LocalDate date;
@@ -851,6 +851,8 @@ public class GoogleSyncService {
     item.done = false;
     item.sourceText = blankToNull(str(proposal.get("sourceText")));
     item.source = blankToNull(str(proposal.get("source")));
+    item.sourceMember = item.source == null
+        ? null : blankToNull(str(proposal.get("memberName")));
     if (proposal.get("confidence") instanceof Number n) {
       item.confidence = n.doubleValue();
     }

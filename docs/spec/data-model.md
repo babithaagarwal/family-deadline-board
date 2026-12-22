@@ -66,6 +66,7 @@ Conceptual fields:
 - `doneAt`: completion timestamp, nullable.
 - `sourceText`: bounded source excerpt used for extraction review/debugging.
 - `source`: `gmail`, `calendar`, or null/manual.
+- `sourceMember`: board-member name whose Google account a synced item came from (name only, never an email address); nullable for manual/photo/voice and older items.
 - `confidence`: extraction confidence when applicable.
 
 Server-only reminder fields track whether day-before, morning-of, and 30-minutes-before reminders were sent. These fields must not be exposed as client-editable DTO fields.

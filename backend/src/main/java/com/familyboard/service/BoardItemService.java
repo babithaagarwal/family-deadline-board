@@ -79,6 +79,8 @@ public class BoardItemService {
           keep.doneAt = drop.doneAt;
         }
         if (keep.hosts == null) keep.hosts = drop.hosts;
+        if (keep.source == null) keep.source = drop.source;
+        if (keep.sourceMember == null) keep.sourceMember = drop.sourceMember;
         if (keep.location == null) keep.location = drop.location;
         if (keep.actionNeeded == null) keep.actionNeeded = drop.actionNeeded;
         Set<String> assignees = new LinkedHashSet<>();
@@ -198,6 +200,9 @@ public class BoardItemService {
     item.doneAt = item.done ? Instant.now() : null;
     item.sourceText = clean(request.sourceText(), 2000);
     item.source = normalizeSource(request.source());
+    // Only Google-synced items carry whose account they came from.
+    item.sourceMember = item.source == null
+        ? null : clean(request.sourceMember(), 40);
     item.confidence = request.confidence();
     return BoardItemMapper.toResponse(items.save(item));
   }

@@ -56,6 +56,7 @@ export interface ApiBoardItem {
   done?: boolean;
   sourceText?: string | null;
   source?: string | null; // gmail|calendar for synced items
+  sourceMember?: string | null; // member name whose account it came from
   confidence?: number | null;
 }
 
@@ -73,6 +74,7 @@ export interface NewBoardItem {
   done: boolean;
   sourceText?: string;
   source?: string; // gmail|calendar for synced items
+  sourceMember?: string; // member name whose account it came from
 }
 
 const TIMEOUT_MS = 90_000; // covers Render free-tier cold start

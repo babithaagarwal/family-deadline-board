@@ -1,5 +1,6 @@
 package com.familyboard.service;
 
+import com.familyboard.model.BoardItem;
 import com.familyboard.model.Family;
 import org.junit.jupiter.api.Test;
 
@@ -107,6 +108,18 @@ class GoogleSyncServiceTest {
         "sourceText", "50% off with code ASAP50, expires Dec 19",
         "confidence", 0.9);
     assertTrue(GoogleSyncService.meaningfulGmail(code));
+  }
+
+  @Test
+  void hourlySyncItemKeepsWhoseAccountItCameFrom() {
+    Family family = new Family();
+    BoardItem item = GoogleSyncService.toBoardItem(family, Map.of(
+        "title", "School concert", "person", "Member Two",
+        "category", "school", "date", "2026-12-23", "time", "18:00",
+        "source", "calendar", "memberName", "Member One"),
+        List.of("Member One", "Member Two", "Everyone"));
+    assertEquals("calendar", item.source);
+    assertEquals("Member One", item.sourceMember);
   }
 
   @Test
