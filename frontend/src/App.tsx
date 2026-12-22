@@ -246,9 +246,7 @@ if (typeof window !== "undefined") {
 // Screen; hidden only then (standalone display mode / iOS
 // navigator.standalone). There is no dismiss — in-app browsers can
 // report minimal-ui, so that must NOT hide it.
-function InstallBanner({ familyId = "", inviteCode = "" }: {
-  familyId?: string; inviteCode?: string;
-}) {
+function InstallBanner({ familyId = "" }: { familyId?: string }) {
   const standalone = window.matchMedia("(display-mode: standalone)").matches
     || (window.navigator as { standalone?: boolean }).standalone === true;
   const [canInstall, setCanInstall] = useState(() => deferredInstallPrompt !== null);
@@ -356,9 +354,7 @@ function InstallBanner({ familyId = "", inviteCode = "" }: {
             {showSteps && familyId && (
               <span>{handoffReady
                 ? "✓ This page now carries your board — after Add, the Home Screen icon opens it directly, no code again. Don't share this link; it works once."
-                : inviteCode
-                  ? `If it asks for a code, yours is ${inviteCode}`
-                  : "Log in first, then add — so it remembers your board."}</span>
+                : "Preparing your private board link… if the icon ever asks for a code, it's in Menu → Share board."}</span>
             )}
             {showSteps && !familyId && (
               <span>Tip: create or log in to your board first, then add — the icon will open your board directly, no code again.</span>
@@ -3082,7 +3078,7 @@ export default function App() {
 
       {screen === "board" && (
         <>
-          <InstallBanner familyId={familyId} inviteCode={inviteCode} />
+          <InstallBanner familyId={familyId} />
           {members.length === 0 && online === true && (
             <section className="install-banner">
               <div className="install-banner-text">
