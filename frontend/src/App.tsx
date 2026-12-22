@@ -1027,6 +1027,7 @@ export default function App() {
   const [pasteText, setPasteText] = useState("");
   const [toast, setToast] = useState("");
   const [undoItemIds, setUndoItemIds] = useState<string[]>([]);
+  const [undoDoneItem, setUndoDoneItem] = useState<BoardItem | null>(null);
   const [googleConnected, setGoogleConnected] = useState<boolean>(() => {
     try { return Boolean(JSON.parse(localStorage.getItem(SYNC_KEY) ?? "{}").google); } catch { return false; }
   });
@@ -1090,11 +1091,12 @@ export default function App() {
     setMyMemberState(name);
     localStorage.setItem("snapnudge-my-member", name);
   };
+  // Never infer this phone's owner from an existing connection or
+  // from the first member: a new phone must say who it belongs to
+  // before it can connect, reconnect, or disconnect anyone.
   const connectMemberName = myMember && members.includes(myMember)
     ? myMember
-    : googleConnections.length === 1
-      ? googleConnections[0].memberName
-      : members[0] ?? "";
+    : "";
   const connectMemberConnection = googleConnections.find(
     c => c.memberName === connectMemberName);
   const unconnectedMembers = members.filter(
@@ -1726,14 +1728,16 @@ export default function App() {
   }, [googleConnected, syncGmail, syncCalendar, connectedSources]);
   useEffect(() => {
     if (!toast) return;
-    const t = setTimeout(() => { setToast(""); setUndoItemIds([]); }, undoItemIds.length ? 8000 : 3500);
+    const t = setTimeout(() => {
+      setToast(""); setUndoItemIds([]); setUndoDoneItem(null);
+    }, undoItemIds.length || undoDoneItem ? 8000 : 3500);
     return () => clearTimeout(t);
-  }, [toast, undoItemIds]);
+  }, [toast, undoItemIds, undoDoneItem]);
 
   // Member filter shows only that member's items; Everyone items
   // appear under All only, not under every member.
   const visible = useMemo(
-    () => items.filter(i => i.category !== "shopping"
+    () => items.filter(i => i.category !== "shopping" && !i.done
       && (filter === "All" || i.person === filter || isAssignedTo(i, filter)))
                .sort((a, b) => (a.date + (a.time ?? "")).localeCompare(b.date + (b.time ?? ""))),
     [items, filter],
@@ -2224,6 +2228,15 @@ export default function App() {
 
   async function toggleDone(item: BoardItem, stay = false) {
     updateItem(item.id, { done: !item.done });
+    if (!item.done && item.category !== "shopping") {
+      setUndoItemIds([]);
+      setUndoDoneItem({ ...item, done: true });
+      setToast(item.category === "bill"
+        ? "Paid ✓ — removed from Home"
+        : "Done ✓ — removed from Home");
+    } else if (item.done) {
+      setUndoDoneItem(null);
+    }
     if (!stay) replaceScreen("board");
     if (!isUuid(item.id)) return;
     try { updateItem(item.id, toBoardItem(await toggleDoneItem(item.id))); setOnline(true); }
@@ -2893,7 +2906,7 @@ export default function App() {
               {conn.lastSyncAtMillis ? ` · Last sync ${new Date(conn.lastSyncAtMillis).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}` : ""}
             </span>
           </div>
-          {conn.memberName === connectMemberName && (
+          {connectMemberName !== "" && conn.memberName === connectMemberName && (
             <button type="button" className="link danger-link"
               disabled={googleDisconnectBusy}
               onClick={() => void handleDisconnectGoogle(conn)}>
@@ -2908,15 +2921,19 @@ export default function App() {
   // Who is connecting + source ticks + Connect/Reconnect for them.
   const googleConnectPicker = (
     <>
-      {members.length > 0 && !connectMemberConnection && (
+      {members.length > 0 && (
         <label>This phone is
           <select value={connectMemberName}
             onChange={e => setMyMember(e.target.value)}>
+            <option value="">Select your name</option>
             {members.map(m => (
               <option key={m} value={m}>{m}</option>
             ))}
           </select>
         </label>
+      )}
+      {!connectMemberName && members.length > 0 && (
+        <p className="note">Select your name first — this phone will only connect, reconnect, or disconnect your own account.</p>
       )}
       {connectMemberName && (
         <p className="note">You are connecting <strong>your own</strong> account as {connectMemberName}. Other members connect theirs from their own phones.</p>
@@ -2940,9 +2957,11 @@ export default function App() {
             .catch(() => setGoogleSyncError(
               "Couldn't start Google connect — try again in a minute."));
         }}>
-        {connectMemberConnection
-          ? "Reconnect my account / change sources"
-          : `Connect my ${googleSourcesLabel || "Gmail & Calendar"}`}
+        {!connectMemberName
+          ? "Select your name first"
+          : connectMemberConnection
+            ? "Reconnect my account / change sources"
+            : `Connect my ${googleSourcesLabel || "Gmail & Calendar"}`}
       </button>
       <p className="note">Google will ask which account — pick your own account. Read-only.</p>
     </>
@@ -3077,6 +3096,7 @@ export default function App() {
           <div className="toast" role="status">
             {toast}
             {undoItemIds.length > 0 && <button className="toast-undo" onClick={() => void undoAutoSave()}>Undo</button>}
+          {undoDoneItem && <button className="toast-undo" onClick={() => { const it = undoDoneItem; setUndoDoneItem(null); setToast(""); void toggleDone(it, true); }}>Undo</button>}
           </div>
         )}
       </main>
@@ -4004,6 +4024,7 @@ export default function App() {
         <div className="toast" role="status">
           {toast}
           {undoItemIds.length > 0 && <button className="toast-undo" onClick={() => void undoAutoSave()}>Undo</button>}
+          {undoDoneItem && <button className="toast-undo" onClick={() => { const it = undoDoneItem; setUndoDoneItem(null); setToast(""); void toggleDone(it, true); }}>Undo</button>}
         </div>
       )}
     </main>
