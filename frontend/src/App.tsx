@@ -1078,6 +1078,11 @@ export default function App() {
   const [lastSync, setLastSync] = useState<LastSyncResult | null>(
     () => loadLastSync(localStorage.getItem(FAMILY_ID_KEY) ?? ""));
   const [googleDisconnectBusy, setGoogleDisconnectBusy] = useState(false);
+  // Pre-connect sheet: Google's unverified-app warning has no
+  // Continue button, only an underlined "(unsafe)" link, so explain
+  // that tap before redirecting to Google.
+  const [showGoogleWarningHelp, setShowGoogleWarningHelp] = useState(false);
+  const [googleConnectBusy, setGoogleConnectBusy] = useState(false);
   // Per-member Google connections (server-reported). Each member
   // connects their own account; connectMember picks whose turn it is.
   const [googleConnections, setGoogleConnections] =
@@ -2951,12 +2956,7 @@ export default function App() {
       )}
       <button type="button" className="primary wide"
         disabled={googleSources.length === 0 || !connectMemberName}
-        onClick={() => {
-          void googleConnectUrl(familyId, googleSources, connectMemberName)
-            .then(url => { window.location.href = url; })
-            .catch(() => setGoogleSyncError(
-              "Couldn't start Google connect — try again in a minute."));
-        }}>
+        onClick={() => setShowGoogleWarningHelp(true)}>
         {!connectMemberName
           ? "Select your name first"
           : connectMemberConnection
@@ -2964,6 +2964,39 @@ export default function App() {
             : `Connect my ${googleSourcesLabel || "Gmail & Calendar"}`}
       </button>
       <p className="note">Google will ask which account — pick your own account. Read-only.</p>
+      {showGoogleWarningHelp && (
+        <div className="crop-overlay" role="dialog" aria-modal="true"
+          aria-label="Before you continue to Google">
+          <div className="crop-card google-warning-card">
+            <h3>Before you continue to Google</h3>
+            <p>Google may show <strong>“Google hasn’t verified this app”</strong>. There is no Continue button on that screen.</p>
+            <ol className="google-warning-steps">
+              <li>Tap <strong>Advanced</strong> if Google shows it.</li>
+              <li>Tap the underlined <strong>“Go to … (unsafe)”</strong> link in the red box — <strong>that link is Continue</strong>.</li>
+              <li>Do <strong>not</strong> tap <strong>Back to safety</strong>.</li>
+            </ol>
+            <p className="note">Then pick your own Google account. Read-only Gmail/Calendar.</p>
+            <button type="button" className="primary wide" disabled={googleConnectBusy}
+              onClick={() => {
+                setGoogleConnectBusy(true);
+                void googleConnectUrl(familyId, googleSources, connectMemberName)
+                  .then(url => { window.location.href = url; })
+                  .catch(() => {
+                    setGoogleConnectBusy(false);
+                    setShowGoogleWarningHelp(false);
+                    setGoogleSyncError(
+                      "Couldn't start Google connect — try again in a minute.");
+                  });
+              }}>
+              {googleConnectBusy ? "Opening Google…" : "Continue to Google"}
+            </button>
+            <button type="button" className="wide" disabled={googleConnectBusy}
+              onClick={() => setShowGoogleWarningHelp(false)}>
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
     </>
   );
 
