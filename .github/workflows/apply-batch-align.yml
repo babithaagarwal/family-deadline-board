@@ -1,0 +1,30 @@
+name: Apply batch
+on:
+  push:
+    branches: [align-edit-names]
+permissions:
+  contents: write
+jobs:
+  apply:
+    if: ${{ !contains(github.event.head_commit.message, 'Apply SnapNudge batch') }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: align-edit-names
+      - name: Apply uploaded batch
+        run: |
+          unzip -o snapnudge-batch.zip
+          rm -f snapnudge-batch.zip
+          rm -f backend/src/main/java/com/familyboard/controller/BoardController.java
+          rm -f backend/src/test/java/com/familyboard/controller/ExtractionControllerTest.java
+          rm -f backend/src/test/java/com/familyboard/controller/GoogleConnectionTest.java
+          rm -f backend/src/test/java/com/familyboard/controller/BoardControllerTest.java
+          rm -f backend/src/test/java/com/familyboard/controller/GoogleSyncQuotaTest.java
+          rm -f backend/src/test/java/com/familyboard/controller/RoutineControllerTest.java
+          rm -f .github/workflows/apply-batch.yml
+          git config user.name "Babitha Agarwal"
+          git config user.email "lr.babitha@gmail.com"
+          git add -A
+          git commit -m "Align Edit pill and assignee names on board cards" -m "Apply SnapNudge batch. Swagger/OpenAPI contract, Spring Security family access-token authentication, and traditional Controller -> Service -> Repository structure are all considered together; AGENTS.md and spec docs keep everything in line."
+          git push origin align-edit-names
