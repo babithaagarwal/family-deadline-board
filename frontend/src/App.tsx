@@ -3329,6 +3329,14 @@ export default function App() {
                       {item.hosts && <span className="meta">Hosted by {item.hosts}</span>}
                       {item.actionNeeded && <span className="meta">{item.actionNeeded}</span>}
                       <LocationLink location={item.location} className="meta" />
+                      {parseAssignees(item.assignedTo).length > 0 || item.person === "Everyone"
+                        ? <span className="badge assigned">
+                            {parseAssignees(item.assignedTo || "Everyone").map(name => (
+                              <PersonAvatar key={name} name={name} small photo={memberPhotos[name]} />
+                            ))}
+                            ✓ {assigneeLabel(item.assignedTo)}
+                          </span>
+                        : <span className="badge needs">Needs owner</span>}
                     </div>
                     <div className="card-side">
                       <button type="button" className="edit-btn"
@@ -3339,14 +3347,6 @@ export default function App() {
                           setSelectedId(item.id);
                           setScreen("item");
                         }}>✎ Edit</button>
-                      {parseAssignees(item.assignedTo).length > 0 || item.person === "Everyone"
-                        ? <span className="badge assigned">
-                            {parseAssignees(item.assignedTo || "Everyone").map(name => (
-                              <PersonAvatar key={name} name={name} small photo={memberPhotos[name]} />
-                            ))}
-                            ✓ {assigneeLabel(item.assignedTo)}
-                          </span>
-                        : <span className="badge needs">Needs owner</span>}
                     </div>
                   </article>
                 ))}

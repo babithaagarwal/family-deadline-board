@@ -482,7 +482,7 @@ label.routine-reminder-toggle input{width:auto;min-height:0;padding:0}
 /* Uniform small Edit pill, pinned top-right on every card/row:
    board cards (right rail, badge under it), routines, shopping
    rows, To buy preview, sync cards. Same size/look everywhere. */
-button.edit-btn{flex:none;align-self:flex-start;min-height:28px;padding:4px 10px;
+button.edit-btn{flex:none;align-self:flex-start;width:76px;min-height:28px;padding:4px 0;text-align:center;
   border:1px solid #cfe0e7;border-radius:999px;background:#f4f9fb;color:#0f5b72;
   font-size:12px;font-weight:700;line-height:1.2;white-space:nowrap;cursor:pointer}
 button.edit-btn:active{background:#e6f2f5}
@@ -497,7 +497,7 @@ button.edit-btn:active{background:#e6f2f5}
 .shop-line button.shop-icon{height:44px}
 .tobuy-line{align-items:center}
 .tobuy-name{flex:1;min-width:0}
-.proposal-actions button.edit-btn{min-height:44px;border-radius:12px;font-size:14px}
+.proposal-actions button.edit-btn{align-self:center}
 .item-edit-form{border-top:1px solid #eef1f3;padding-top:8px}
 .voice-fallback{flex:1 1 100%;order:3;display:flex;flex-direction:column;gap:7px;border:1px solid #d7e5ea;background:#f4f9fb;border-radius:12px;padding:10px}
 .voice-fallback label{display:flex;flex-direction:column;gap:5px;font-weight:700}
@@ -510,3 +510,5 @@ button.edit-btn:active{background:#e6f2f5}
 .google-connection-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 8px 10px; border: 1px solid var(--border, #e2e8f0); border-radius: 10px; }
 .google-connection-row .meta { display: block; }
 .danger-link { color: #b42318; }
+
+.card-main .badge{align-self:flex-start;margin-top:2px}
