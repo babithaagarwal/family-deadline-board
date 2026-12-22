@@ -1134,9 +1134,7 @@ export default function App() {
   const [clearingBought, setClearingBought] = useState(false);
   const [expandedShopId, setExpandedShopId] = useState<string>("");
   const [tickingIds, setTickingIds] = useState<string[]>([]);
-  // Left checkbox on a shopping row only selects it. The green
-  // tick beside delete is what marks bought/done.
-  const [selectedShopIds, setSelectedShopIds] = useState<string[]>([]);
+  // No shopping checkbox: the green tick beside delete marks bought.
   const [listening, setListening] = useState(false);
   const [voiceStopping, setVoiceStopping] = useState(false);
   const [voiceTranscript, setVoiceTranscript] = useState("");
@@ -3169,16 +3167,15 @@ export default function App() {
               </div>
               {toBuyOpen && toBuyPreview.slice(0, 3).map(item => (
                 <span key={item.id} className="tobuy-line">
+                  <span className="tobuy-name">{item.title}</span>
+                  <span className="tobuy-buyer">{assigneeLabel(item.assignedTo)}</span>
+                  <button type="button" className="edit-btn"
+                    aria-label={`Edit ${item.title}`} title="Edit"
+                    onClick={() => { startEditItem(item); setExpandedShopId(item.id); setScreen("shopping"); }}>✎</button>
                   <button type="button" className="shop-icon tick-icon"
                     aria-label={`Mark ${item.title} bought`}
                     title="Mark bought"
                     onClick={() => void toggleDone(item, true)}>✓</button>
-                  <span className="tobuy-name">{item.title}</span>
-                  <span className="tobuy-buyer">{assigneeLabel(item.assignedTo)}</span>
-                  <button type="button" className="edit-btn"
-                    aria-label={`Edit ${item.title}`}
-                    onClick={() => { startEditItem(item); setExpandedShopId(item.id); setScreen("shopping"); }}>
-✎</button>
                 </span>
               ))}
               {toBuyOpen && toBuyPreview.length > 3 && <span className="tobuy-more">+{toBuyPreview.length - 3} more</span>}
@@ -3508,19 +3505,13 @@ export default function App() {
         <section>
           <h2 className="shop-heading">🛒 Shopping</h2>
           <h3>To buy ({shoppingOpen})</h3>
-          <p className="note shop-hint">Tap ✓ when bought — it moves to Bought below. ☐ only selects.</p>
+          <p className="note shop-hint">Tap ✓ when bought — it moves to Bought below.</p>
           <div className="shop-list">
           {shoppingItems.filter(i => !i.done).map(item => {
             const expanded = expandedShopId === item.id;
             return (
-            <article key={item.id} className={selectedShopIds.includes(item.id) ? "shop-row selected" : "shop-row"}>
+            <article key={item.id} className="shop-row">
               <div className="shop-line">
-                <button className={selectedShopIds.includes(item.id) ? "shop-check checked" : "shop-check"}
-                  aria-pressed={selectedShopIds.includes(item.id)}
-                  aria-label={`Select ${item.title}`}
-                  title="Select only — tap ✓ to mark bought"
-                  onClick={() => setSelectedShopIds(prev => prev.includes(item.id)
-                    ? prev.filter(id => id !== item.id) : [...prev, item.id])}>{selectedShopIds.includes(item.id) ? "☑" : "☐"}</button>
                 <button className="shop-main" aria-expanded={expanded}
                   onClick={() => setExpandedShopId(expanded ? "" : item.id)}>
                   <span className="shop-name">{item.title}</span>
