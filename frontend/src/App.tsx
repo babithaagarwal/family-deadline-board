@@ -1133,6 +1133,7 @@ export default function App() {
   const [boughtOpen, setBoughtOpen] = useState(false);
   const [clearingBought, setClearingBought] = useState(false);
   const [expandedShopId, setExpandedShopId] = useState<string>("");
+  const [tickingIds, setTickingIds] = useState<string[]>([]);
   // Left checkbox on a shopping row marks it bought directly
   // (tap again in Bought to undo) — no separate tick button.
   const [listening, setListening] = useState(false);
@@ -2840,7 +2841,7 @@ export default function App() {
         </label>
       </div>
       <div>
-        <span className="field-label">Assign to (tap one or more)</span>
+        <span className="field-label">{item.category === "shopping" ? "Who buys (tap one or more)" : "Assign to (tap one or more)"}</span>
         <AssigneeChips people={PEOPLE} value={itemEdit.assignedTo} photos={memberPhotos}
           ariaLabel="Assign to"
           onChange={next => setItemEdit({ ...itemEdit, assignedTo: next })} />
@@ -2867,6 +2868,12 @@ export default function App() {
         </button>
         <button type="button" disabled={itemEditBusy} onClick={cancelEditItem}>Cancel</button>
       </div>
+      <button type="button" className="wide" disabled={itemEditBusy}
+        onClick={() => { cancelEditItem(); void toggleDone(item); }}>
+        {item.done ? "Mark not done"
+          : item.category === "bill" ? "Mark paid ✓" : "Mark done ✓"}
+      </button>
+      <p className="note">Paid or finished? Mark it {item.category === "bill" ? "paid" : "done"} and reminders stop.</p>
     </div>
   );
 
@@ -2962,7 +2969,7 @@ export default function App() {
           </div>
           <label>Amount<input value={draft.amount} onChange={e => setDraft({ ...draft, amount: e.target.value })} placeholder="$" /></label>
           <div>
-            <span className="field-label">Assign to (tap one or more)</span>
+            <span className="field-label">{draft.category === "shopping" ? "Who buys (tap one or more)" : "Assign to (tap one or more)"}</span>
             <AssigneeChips people={PEOPLE} value={draft.assignedTo} photos={memberPhotos}
               ariaLabel="Assign to"
               onChange={next => setDraft({ ...draft, assignedTo: next })} />
@@ -3470,7 +3477,7 @@ export default function App() {
                   ? "Shopping item — no date, so no reminders. It stays on the shopping list until checked off."
                   : "Reminders: day before + 30 minutes before (no time set: morning of)."}</p>
               <button className="wide" onClick={() => void toggleDone(selected)}>
-                {selected.done ? "Mark not done" : "Mark done ✓"}
+                {selected.done ? "Mark not done" : selected.category === "bill" ? "Mark paid ✓" : "Mark done ✓"}
               </button>
               <button className="danger wide" onClick={() => void removeItem(selected)}>
                 Delete
@@ -3495,7 +3502,14 @@ export default function App() {
                 <button className="shop-check"
                   aria-label={`Mark ${item.title} bought`}
                   title="Tap to mark bought"
-                  onClick={() => void toggleDone(item, true)}>☐</button>
+                  onClick={() => {
+                    if (tickingIds.includes(item.id)) return;
+                    setTickingIds(prev => [...prev, item.id]);
+                    window.setTimeout(() => {
+                      setTickingIds(prev => prev.filter(id => id !== item.id));
+                      void toggleDone(item, true);
+                    }, 700);
+                  }}>{tickingIds.includes(item.id) ? "☑" : "☐"}</button>
                 <button className="shop-main" aria-expanded={expanded}
                   onClick={() => setExpandedShopId(expanded ? "" : item.id)}>
                   <span className="shop-name">{item.title}</span>
@@ -3527,10 +3541,12 @@ export default function App() {
                       ✎ Edit item
                     </button>
                   )}
+                  {editingItemId !== item.id && (<>
                   <span className="field-label">Who buys</span>
                   <AssigneeChips people={PEOPLE} value={item.assignedTo} photos={memberPhotos}
                     ariaLabel={`Buyer for ${item.title}`}
                     onChange={next => void assignOwner(item, next)} />
+                  </>)}
                   {item.actionNeeded && item.actionNeeded !== "Buy" && <p className="tiny-note">{item.actionNeeded}</p>}
                   <LocationLink location={item.location} className="meta" />
                 </div>
@@ -3854,6 +3870,21 @@ export default function App() {
               </button>
             )}
             {pushMessage && <p className="note" role="status">{pushMessage}</p>}
+            <p className="note"><strong>Sound &amp; alert style:</strong> your phone controls these. iPhone: Settings → Notifications → SnapNudge → turn on Sounds, and pick Banners or Alerts. Android: Settings → Apps → SnapNudge → Notifications → pick a sound. SnapNudge cannot change the sound itself.</p>
+            <p className="note"><strong>When alerts come:</strong> day before + 30 minutes before (morning of if no time), by phone pop-up and email. Marking an item done or paid stops its reminders.</p>
+            <button className="wide" onClick={() => void (async () => {
+              try {
+                if (!("Notification" in window) || Notification.permission !== "granted") {
+                  setPushMessage("Turn on phone notifications first, then test.");
+                  return;
+                }
+                const reg = await navigator.serviceWorker.ready;
+                await reg.showNotification("SnapNudge test 🔔", {
+                  body: "If you heard a sound, alerts are set up right.",
+                });
+                setPushMessage("Test sent — check your notifications.");
+              } catch { setPushMessage("Couldn't send a test just now."); }
+            })()}>Send a test notification</button>
           </details>
 
           <details className="collapse-card">
