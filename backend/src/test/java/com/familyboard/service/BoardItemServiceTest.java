@@ -37,6 +37,21 @@ class BoardItemServiceTest {
     assertFalse(BoardItemService.isSameAppointment(calendar, gmail));
   }
 
+  @Test
+  void statementAndBillForSameAmountAreDuplicates() {
+    BoardItem statement = item();
+    statement.title = "Example Clinic Healthcare Statement";
+    statement.amount = "$154.55";
+    statement.time = null;
+    BoardItem bill = item();
+    bill.title = "Example Clinic Healthcare Bill";
+    bill.amount = "154.55";
+    bill.time = null;
+    assertTrue(BoardItemService.isSameBill(statement, bill));
+    bill.amount = "$200.00";
+    assertFalse(BoardItemService.isSameBill(statement, bill));
+  }
+
   private static UpdateBoardItemRequest edit(Map<String, Object> body) {
     UpdateBoardItemRequest request = new UpdateBoardItemRequest();
     body.forEach((key, value) -> {
