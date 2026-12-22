@@ -3127,15 +3127,11 @@ export default function App() {
               <button className="add-pill wide" onClick={() => setScreen("add")}>✎ Type it</button>
             </details>
             <div className="add-pills">
-              {!googleConnected && (
-                <button className="add-pill wide" onClick={() => setScreen("automatic")}>✉️ Sync Gmail/Calendar</button>
-              )}
-              {/* Some members connected, others not yet: each member
-                  connects their own account from the sync screen. */}
-              {googleConnected && unconnectedMembers.length > 0 && (
-                <button className="add-pill wide" onClick={() => setScreen("automatic")}>
-                  ✉️ Connect {unconnectedMembers[0]}'s Gmail/Calendar
-                </button>
+              {/* Only your own account, from this phone. Other
+                  members connect theirs from their own phones;
+                  no home prompt for them. */}
+              {!connectMemberConnection && (
+                <button className="add-pill wide" onClick={() => setScreen("automatic")}>✉️ Connect my Gmail/Calendar</button>
               )}
             </div>
             {googleConnected && (
