@@ -524,3 +524,7 @@ button.shop-icon.tick-done{background:#22a06b;color:#fff;border-radius:50%}
 .shop-line button.edit-btn{margin-top:2px}
 button.shop-check{width:38px;height:40px;min-height:40px}
 .tobuy-line button.shop-icon{width:34px;height:34px;min-height:34px}
+
+/* Plain pencil icon, no round circle */
+button.edit-btn{border:0;background:transparent;border-radius:0;width:34px;height:36px;min-height:36px;font-size:19px;color:#0f5b72}
+button.edit-btn:active{background:transparent;opacity:.6}
