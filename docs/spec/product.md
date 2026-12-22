@@ -60,6 +60,7 @@ Examples in docs and tests use `Example Family`, `Member One`, and `Member Two`.
 ### Sync it
 
 - Each member may connect their own Google account with read-only Gmail and/or Calendar access.
+- A phone's owner is never inferred from an existing connection or member order. Until the person explicitly selects their own name on that phone, connect/reconnect/disconnect controls for every member stay unavailable; the name picker remains changeable afterward.
 - Sync runs on demand and periodically on the server so items can appear without opening the app.
 - Synced items are shared on the board. The source mailbox and calendar remain private.
 - Duplicate items across members are deduplicated.
@@ -73,7 +74,7 @@ Examples in docs and tests use `Example Family`, `Member One`, and `Member Two`.
 - Items show title, person/assignee, hosts when present, date/time, location when present, category, amount/action when relevant, and done state.
 - Location is tappable and opens in a maps application.
 - Edit is available for board items through one uniform edit affordance.
-- Done items remain distinguishable from open items. Shopping bought-item cleanup rules do not delete dated board history unless a separate retention rule says so.
+- Marking a dated board item done or paid removes it from Board home sections and counts immediately, without deleting it, and offers Undo. Routines ticked for today and shopping Bought behavior are separate. Shopping bought-item cleanup rules do not delete dated board history unless a separate retention rule says so.
 
 ## Extraction and assignment rules
 
