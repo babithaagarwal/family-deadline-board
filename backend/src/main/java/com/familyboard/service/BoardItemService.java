@@ -68,7 +68,8 @@ public class BoardItemService {
       for (int j = i + 1; j < all.size(); j++) {
         BoardItem b = all.get(j);
         if (removed.contains(b.id)
-            || !(isSameAppointment(a, b) || isSameBill(a, b))) continue;
+            || !(isSameAppointment(a, b) || isSameBill(a, b)
+                || isExactDuplicate(a, b))) continue;
         BoardItem keep = richness(a) >= richness(b) ? a : b;
         BoardItem drop = keep == a ? b : a;
         // Paid/done on either copy means the merged card is done, so
@@ -133,6 +134,15 @@ public class BoardItemService {
     Set<String> wordsA = titleWords(a.title);
     wordsA.retainAll(titleWords(b.title));
     return wordsA.size() >= 2;
+  }
+
+  // Exact copies (same title, date and time) are one item, however
+  // they arrived — e.g. a reminder added twice.
+  static boolean isExactDuplicate(BoardItem a, BoardItem b) {
+    return a.title != null && a.title.equalsIgnoreCase(b.title)
+        && a.date != null && a.date.equals(b.date)
+        && Objects.equals(a.time, b.time)
+        && Objects.equals(a.category, b.category);
   }
 
   private static String amountKey(String amount) {
