@@ -1741,7 +1741,10 @@ export default function App() {
   );
   const selected = items.find(i => i.id === selectedId);
   const needsOwner = items.filter(i => i.category !== "shopping" && !i.done && parseAssignees(i.assignedTo).length === 0 && i.person !== "Everyone").length;
-  const shoppingItems = items.filter(i => i.category === "shopping");
+  // "Check what's finished" reminders are not things to buy; keep
+  // them out of the shopping list and its count entirely.
+  const shoppingItems = items.filter(i => i.category === "shopping"
+    && i.title !== "Check what's finished at home");
   const shoppingOpen = shoppingItems.filter(i => !i.done).length;
   const toBuyPreview = shoppingItems.filter(i => !i.done
     && i.title !== "Check what's finished at home");
@@ -3165,6 +3168,19 @@ export default function App() {
               </div>
               {toBuyOpen && toBuyPreview.slice(0, 3).map(item => (
                 <span key={item.id} className="tobuy-line">
+                  <button type="button"
+                    className={tickingIds.includes(item.id)
+                      ? "shop-check checked" : "shop-check"}
+                    aria-label={`Mark ${item.title} bought`}
+                    title="Tap to mark bought"
+                    onClick={() => {
+                      if (tickingIds.includes(item.id)) return;
+                      setTickingIds(prev => [...prev, item.id]);
+                      window.setTimeout(() => {
+                        setTickingIds(prev => prev.filter(id => id !== item.id));
+                        void toggleDone(item, true);
+                      }, 700);
+                    }}>{tickingIds.includes(item.id) ? "☑" : "☐"}</button>
                   <span className="tobuy-name">{item.title}</span>
                   <span className="tobuy-buyer">{assigneeLabel(item.assignedTo)}</span>
                   <button type="button" className="edit-btn"
@@ -3350,6 +3366,23 @@ export default function App() {
                 {inSection.map(item => (
                   <article key={item.id} className={item.done ? "card done" : "card"}
                     onClick={() => { setSelectedId(item.id); setScreen("item"); }}>
+                    <button type="button"
+                      className={item.done || tickingIds.includes(item.id)
+                        ? "shop-check checked" : "shop-check"}
+                      aria-label={item.done
+                        ? `Mark ${item.title} not done`
+                        : `Mark ${item.title} ${item.category === "bill" ? "paid" : "done"}`}
+                      title={item.done ? "Tap to undo" : "Tap to mark done"}
+                      onClick={e => {
+                        e.stopPropagation();
+                        if (tickingIds.includes(item.id)) return;
+                        if (item.done) { void toggleDone(item, true); return; }
+                        setTickingIds(prev => [...prev, item.id]);
+                        window.setTimeout(() => {
+                          setTickingIds(prev => prev.filter(id => id !== item.id));
+                          void toggleDone(item, true);
+                        }, 700);
+                      }}>{item.done || tickingIds.includes(item.id) ? "☑" : "☐"}</button>
                     <div className="card-main">
                       <strong>{item.title}</strong>
                       <span className="meta">{item.person} · {prettyDate(item.date)}{item.time ? ` · ${item.time}` : ""}{item.amount ? ` · ${item.amount}` : ""}</span>
@@ -3526,6 +3559,17 @@ export default function App() {
                     startEditItem(item);
                     setExpandedShopId(item.id);
                   }}>✎ Edit</button>
+                <button type="button" className="shop-icon tick-icon"
+                  aria-label={`Mark ${item.title} bought`}
+                  title="Mark bought"
+                  onClick={() => {
+                    if (tickingIds.includes(item.id)) return;
+                    setTickingIds(prev => [...prev, item.id]);
+                    window.setTimeout(() => {
+                      setTickingIds(prev => prev.filter(id => id !== item.id));
+                      void toggleDone(item, true);
+                    }, 700);
+                  }}>✓</button>
                 <button className="shop-icon danger-icon" aria-label={`Delete ${item.title}`}
                   onClick={() => void removeItem(item, true)}>🗑</button>
               </div>
