@@ -1134,8 +1134,9 @@ export default function App() {
   const [clearingBought, setClearingBought] = useState(false);
   const [expandedShopId, setExpandedShopId] = useState<string>("");
   const [tickingIds, setTickingIds] = useState<string[]>([]);
-  // Left checkbox on a shopping row marks it bought directly
-  // (tap again in Bought to undo) — no separate tick button.
+  // Left checkbox on a shopping row only selects it. The green
+  // tick beside delete is what marks bought/done.
+  const [selectedShopIds, setSelectedShopIds] = useState<string[]>([]);
   const [listening, setListening] = useState(false);
   const [voiceStopping, setVoiceStopping] = useState(false);
   const [voiceTranscript, setVoiceTranscript] = useState("");
@@ -3168,26 +3169,16 @@ export default function App() {
               </div>
               {toBuyOpen && toBuyPreview.slice(0, 3).map(item => (
                 <span key={item.id} className="tobuy-line">
-                  <button type="button"
-                    className={tickingIds.includes(item.id)
-                      ? "shop-check checked" : "shop-check"}
+                  <button type="button" className="shop-icon tick-icon"
                     aria-label={`Mark ${item.title} bought`}
-                    title="Tap to mark bought"
-                    onClick={() => {
-                      if (tickingIds.includes(item.id)) return;
-                      setTickingIds(prev => [...prev, item.id]);
-                      window.setTimeout(() => {
-                        setTickingIds(prev => prev.filter(id => id !== item.id));
-                        void toggleDone(item, true);
-                      }, 700);
-                    }}>{tickingIds.includes(item.id) ? "☑" : "☐"}</button>
+                    title="Mark bought"
+                    onClick={() => void toggleDone(item, true)}>✓</button>
                   <span className="tobuy-name">{item.title}</span>
                   <span className="tobuy-buyer">{assigneeLabel(item.assignedTo)}</span>
                   <button type="button" className="edit-btn"
                     aria-label={`Edit ${item.title}`}
                     onClick={() => { startEditItem(item); setExpandedShopId(item.id); setScreen("shopping"); }}>
-                    ✎ Edit
-                  </button>
+✎</button>
                 </span>
               ))}
               {toBuyOpen && toBuyPreview.length > 3 && <span className="tobuy-more">+{toBuyPreview.length - 3} more</span>}
@@ -3264,7 +3255,7 @@ export default function App() {
                         </span>
                       </div>
                       <button type="button" className="edit-btn" aria-label={`Edit routine ${routine.title}`}
-                        onClick={() => startEditRoutine(routine)}>✎ Edit</button>
+                        onClick={() => startEditRoutine(routine)}>✎</button>
                       <button className="shop-icon danger-icon"
                         aria-label={`Delete routine ${routine.title}`}
                         onClick={() => void handleDeleteRoutine(routine)}>🗑</button>
@@ -3366,23 +3357,6 @@ export default function App() {
                 {inSection.map(item => (
                   <article key={item.id} className={item.done ? "card done" : "card"}
                     onClick={() => { setSelectedId(item.id); setScreen("item"); }}>
-                    <button type="button"
-                      className={item.done || tickingIds.includes(item.id)
-                        ? "shop-check checked" : "shop-check"}
-                      aria-label={item.done
-                        ? `Mark ${item.title} not done`
-                        : `Mark ${item.title} ${item.category === "bill" ? "paid" : "done"}`}
-                      title={item.done ? "Tap to undo" : "Tap to mark done"}
-                      onClick={e => {
-                        e.stopPropagation();
-                        if (tickingIds.includes(item.id)) return;
-                        if (item.done) { void toggleDone(item, true); return; }
-                        setTickingIds(prev => [...prev, item.id]);
-                        window.setTimeout(() => {
-                          setTickingIds(prev => prev.filter(id => id !== item.id));
-                          void toggleDone(item, true);
-                        }, 700);
-                      }}>{item.done || tickingIds.includes(item.id) ? "☑" : "☐"}</button>
                     <div className="card-main">
                       <strong>{item.title}</strong>
                       <span className="meta">{item.person} · {prettyDate(item.date)}{item.time ? ` · ${item.time}` : ""}{item.amount ? ` · ${item.amount}` : ""}</span>
@@ -3400,13 +3374,22 @@ export default function App() {
                     </div>
                     <div className="card-side">
                       <button type="button" className="edit-btn"
-                        aria-label={`Edit ${item.title}`}
+                        aria-label={`Edit ${item.title}`} title="Edit"
                         onClick={e => {
                           e.stopPropagation();
                           startEditItem(item);
                           setSelectedId(item.id);
                           setScreen("item");
-                        }}>✎ Edit</button>
+                        }}>✎</button>
+                      <button type="button"
+                        className={item.done ? "shop-icon tick-icon tick-done" : "shop-icon tick-icon"}
+                        aria-label={item.done ? `Mark ${item.title} not done`
+                          : `Mark ${item.title} ${item.category === "bill" ? "paid" : "done"}`}
+                        title={item.done ? "Mark not done" : item.category === "bill" ? "Mark paid" : "Mark done"}
+                        onClick={e => { e.stopPropagation(); void toggleDone(item, true); }}>✓</button>
+                      <button type="button" className="shop-icon danger-icon"
+                        aria-label={`Delete ${item.title}`} title="Delete"
+                        onClick={e => { e.stopPropagation(); void removeItem(item, true); }}>🗑</button>
                     </div>
                   </article>
                 ))}
@@ -3525,24 +3508,19 @@ export default function App() {
         <section>
           <h2 className="shop-heading">🛒 Shopping</h2>
           <h3>To buy ({shoppingOpen})</h3>
-          <p className="note shop-hint">Tap ☐ when bought — it moves to Bought below.</p>
+          <p className="note shop-hint">Tap ✓ when bought — it moves to Bought below. ☐ only selects.</p>
           <div className="shop-list">
           {shoppingItems.filter(i => !i.done).map(item => {
             const expanded = expandedShopId === item.id;
             return (
-            <article key={item.id} className="shop-row">
+            <article key={item.id} className={selectedShopIds.includes(item.id) ? "shop-row selected" : "shop-row"}>
               <div className="shop-line">
-                <button className="shop-check"
-                  aria-label={`Mark ${item.title} bought`}
-                  title="Tap to mark bought"
-                  onClick={() => {
-                    if (tickingIds.includes(item.id)) return;
-                    setTickingIds(prev => [...prev, item.id]);
-                    window.setTimeout(() => {
-                      setTickingIds(prev => prev.filter(id => id !== item.id));
-                      void toggleDone(item, true);
-                    }, 700);
-                  }}>{tickingIds.includes(item.id) ? "☑" : "☐"}</button>
+                <button className={selectedShopIds.includes(item.id) ? "shop-check checked" : "shop-check"}
+                  aria-pressed={selectedShopIds.includes(item.id)}
+                  aria-label={`Select ${item.title}`}
+                  title="Select only — tap ✓ to mark bought"
+                  onClick={() => setSelectedShopIds(prev => prev.includes(item.id)
+                    ? prev.filter(id => id !== item.id) : [...prev, item.id])}>{selectedShopIds.includes(item.id) ? "☑" : "☐"}</button>
                 <button className="shop-main" aria-expanded={expanded}
                   onClick={() => setExpandedShopId(expanded ? "" : item.id)}>
                   <span className="shop-name">{item.title}</span>
@@ -3558,18 +3536,11 @@ export default function App() {
                   onClick={() => {
                     startEditItem(item);
                     setExpandedShopId(item.id);
-                  }}>✎ Edit</button>
+                  }}>✎</button>
                 <button type="button" className="shop-icon tick-icon"
                   aria-label={`Mark ${item.title} bought`}
                   title="Mark bought"
-                  onClick={() => {
-                    if (tickingIds.includes(item.id)) return;
-                    setTickingIds(prev => [...prev, item.id]);
-                    window.setTimeout(() => {
-                      setTickingIds(prev => prev.filter(id => id !== item.id));
-                      void toggleDone(item, true);
-                    }, 700);
-                  }}>✓</button>
+                  onClick={() => void toggleDone(item, true)}>✓</button>
                 <button className="shop-icon danger-icon" aria-label={`Delete ${item.title}`}
                   onClick={() => void removeItem(item, true)}>🗑</button>
               </div>
@@ -3694,7 +3665,7 @@ export default function App() {
                 </div>
                 <button type="button" className="edit-btn" aria-label={`Edit ${item.title}`}
                   title="Edit item"
-                  onClick={() => startEditItem(item)}>✎ Edit</button>
+                  onClick={() => startEditItem(item)}>✎</button>
                 <button className="shop-icon danger-icon" aria-label={`Delete ${item.title}`}
                   onClick={() => void removeItem(item, true)}>🗑</button>
               </div>
@@ -3752,7 +3723,7 @@ export default function App() {
                   startEditItem(entry.item);
                   setSelectedId(entry.item.id);
                   setScreen("item");
-                }}>✎ Edit</button>
+                }}>✎</button>
                 <button onClick={() => void undoSyncAdded(entry)}>Undo</button>
               </div>
             </article>
@@ -3773,7 +3744,7 @@ export default function App() {
                 {proposal.sourceText && <span className="meta">“{proposal.sourceText}”</span>}
               </div>
               <div className="proposal-actions">
-                <button type="button" className="edit-btn" onClick={() => editProposal(proposal, index)}>✎ Edit</button>
+                <button type="button" className="edit-btn" onClick={() => editProposal(proposal, index)}>✎</button>
                 <button className="primary" onClick={() => void addProposal(proposal, index)}>Add</button>
                 <button onClick={() => setProposals(prev => prev.filter((_, i) => i !== index))}>Dismiss</button>
               </div>
