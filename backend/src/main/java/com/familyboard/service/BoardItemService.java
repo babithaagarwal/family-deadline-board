@@ -10,6 +10,8 @@ import com.familyboard.repository.BoardItemRepository;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalTime;
+import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -46,9 +48,93 @@ public class BoardItemService {
     access.require(familyId);
     families.requireFamily(familyId);
     reminders.cleanupPastClutter(familyId);
+    mergeDuplicates(familyId);
     return items.findByFamilyIdOrderByDateAscTimeAsc(familyId).stream()
         .map(BoardItemMapper::toResponse)
         .toList();
+  }
+
+  // The same appointment can arrive twice with different titles
+  // (Calendar event + Gmail reminder). Merge those into one card:
+  // same date, time and street address, with overlapping title
+  // words. The richer card wins; assignees are unioned.
+  private void mergeDuplicates(UUID familyId) {
+    List<BoardItem> all =
+        new ArrayList<>(items.findByFamilyIdOrderByDateAscTimeAsc(familyId));
+    Set<UUID> removed = new HashSet<>();
+    for (int i = 0; i < all.size(); i++) {
+      BoardItem a = all.get(i);
+      if (removed.contains(a.id)) continue;
+      for (int j = i + 1; j < all.size(); j++) {
+        BoardItem b = all.get(j);
+        if (removed.contains(b.id) || !isSameAppointment(a, b)) continue;
+        BoardItem keep = richness(a) >= richness(b) ? a : b;
+        BoardItem drop = keep == a ? b : a;
+        if (keep.hosts == null) keep.hosts = drop.hosts;
+        if (keep.location == null) keep.location = drop.location;
+        if (keep.actionNeeded == null) keep.actionNeeded = drop.actionNeeded;
+        Set<String> assignees = new LinkedHashSet<>();
+        for (String raw : new String[]{keep.assignedTo, drop.assignedTo}) {
+          if (raw != null) {
+            for (String name : raw.split(",")) {
+              if (!name.isBlank()) assignees.add(name.trim());
+            }
+          }
+        }
+        assignees.remove("Everyone");
+        if (!assignees.isEmpty()) {
+          keep.assignedTo = String.join(",", assignees);
+        }
+        items.save(keep);
+        items.delete(drop);
+        removed.add(drop.id);
+        if (drop == a) break;
+      }
+    }
+  }
+
+  private static int richness(BoardItem item) {
+    int score = 0;
+    if (item.person != null && !"Everyone".equals(item.person)) score += 2;
+    if (item.hosts != null) score += 1;
+    if (item.location != null) score += 1;
+    if (item.actionNeeded != null) score += 1;
+    return score;
+  }
+
+  static boolean isSameAppointment(BoardItem a, BoardItem b) {
+    if (a.date == null || !a.date.equals(b.date)) return false;
+    if (a.time == null || !a.time.equals(b.time)) return false;
+    String placeA = placeKey(a.location);
+    if (placeA.isEmpty() || !placeA.equals(placeKey(b.location))) {
+      return false;
+    }
+    Set<String> wordsA = titleWords(a.title);
+    wordsA.retainAll(titleWords(b.title));
+    return wordsA.size() >= 2;
+  }
+
+  // Street number + ZIP from an address, e.g. "756|38120".
+  static String placeKey(String location) {
+    if (location == null) return "";
+    java.util.regex.Matcher street =
+        java.util.regex.Pattern.compile("\\b(\\d{2,6})\\b").matcher(location);
+    java.util.regex.Matcher zip =
+        java.util.regex.Pattern.compile("\\b(\\d{5})(?:-\\d{4})?\\b").matcher(location);
+    if (!street.find() || !zip.find()) return "";
+    return street.group(1) + "|" + zip.group(1);
+  }
+
+  private static Set<String> titleWords(String title) {
+    Set<String> stop = Set.of("appointment", "reminder", "with", "from",
+        "the", "and", "for", "attend");
+    Set<String> words = new HashSet<>();
+    if (title == null) return words;
+    for (String word : title.toLowerCase(Locale.ROOT)
+        .replaceAll("[^a-z0-9]+", " ").split(" ")) {
+      if (word.length() > 2 && !stop.contains(word)) words.add(word);
+    }
+    return words;
   }
 
   public BoardItemResponse create(UUID familyId,

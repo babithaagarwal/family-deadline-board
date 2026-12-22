@@ -436,13 +436,15 @@ public class GoogleSyncService {
           SyncOutcome outcome = fetchProposals(family, conn, selected,
               people, known, false);
           for (Map<String, Object> proposal : outcome.proposals()) {
-            String key = dedupeKey(str(proposal.get("title")),
-                str(proposal.get("date")));
+            Set<String> keys = dedupeKeys(str(proposal.get("title")),
+                str(proposal.get("date")), str(proposal.get("time")),
+                str(proposal.get("location")));
             if (!str(proposal.get("title")).isBlank()
                 && !str(proposal.get("date")).isBlank()
-                && !known.add(key)) {
+                && keys.stream().anyMatch(known::contains)) {
               continue; // same item from another member's account
             }
+            known.addAll(keys);
             proposals.add(proposal);
           }
           mergeCounts(counts, outcome.counts());
@@ -711,8 +713,9 @@ public class GoogleSyncService {
   private Set<String> boardKeys(UUID familyId) {
     Set<String> keys = new HashSet<>();
     for (BoardItem item : items.findByFamilyIdOrderByDateAscTimeAsc(familyId)) {
-      keys.add(dedupeKey(item.title,
-          item.date == null ? "" : item.date.toString()));
+      keys.addAll(dedupeKeys(item.title,
+          item.date == null ? "" : item.date.toString(),
+          item.time == null ? "" : item.time.toString(), item.location));
     }
     return keys;
   }
@@ -775,8 +778,10 @@ public class GoogleSyncService {
         for (Map<String, Object> proposal : outcome.proposals()) {
           BoardItem item = toBoardItem(family, proposal, people);
           if (item == null) continue;
-          String key = dedupeKey(item.title, item.date.toString());
-          if (!seen.add(key)) continue;
+          Set<String> keys = dedupeKeys(item.title, item.date.toString(),
+              item.time == null ? "" : item.time.toString(), item.location);
+          if (keys.stream().anyMatch(seen::contains)) continue;
+          seen.addAll(keys);
           added.add(items.save(item));
           if ("gmail".equals(item.source)) connGmail++;
           else if ("calendar".equals(item.source)) connCalendar++;
@@ -852,7 +857,21 @@ public class GoogleSyncService {
     return item;
   }
 
-  // Same dedupe key as the frontend: normalized title + date.
+  // Same dedupe keys as the frontend: normalized title + date, plus
+  // date + time + street/ZIP so a Calendar event and a Gmail
+  // reminder for the same appointment (different titles) land once.
+  private static Set<String> dedupeKeys(String title, String date,
+                                        String time, String location) {
+    Set<String> keys = new HashSet<>();
+    keys.add(dedupeKey(title, date));
+    String place = BoardItemService.placeKey(location);
+    if (!place.isEmpty() && time != null && !time.isBlank()
+        && date != null && !date.isBlank()) {
+      keys.add("place|" + date + "|" + time.substring(0, 5) + "|" + place);
+    }
+    return keys;
+  }
+
   private static String dedupeKey(String title, String date) {
     String normalized = (title == null ? "" : title)
         .toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]+", " ").trim();
