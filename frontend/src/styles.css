@@ -366,6 +366,11 @@ button.shop-remind-toggle { width: 100%; min-height: 38px; padding: 7px 2px; bor
 .shop-card input { min-height: 36px; }
 
 .google-home-note { margin: 8px 2px 0; text-align: center; }
+.google-warning-card { align-items: stretch; text-align: left; }
+.google-warning-card p { margin: 0; font-size: 14px; line-height: 1.45; }
+.google-warning-steps { margin: 0; padding-left: 20px; font-size: 14px;
+  line-height: 1.5; display: flex; flex-direction: column; gap: 6px; }
+.google-warning-card .primary { min-height: 48px; font-size: 16px; }
 
 /* Photo crop screen */
 .crop-overlay { position: fixed; inset: 0; z-index: 60; background: rgba(20,30,40,.55);

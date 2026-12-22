@@ -61,6 +61,7 @@ Examples in docs and tests use `Example Family`, `Member One`, and `Member Two`.
 
 - Each member may connect their own Google account with read-only Gmail and/or Calendar access.
 - A phone's owner is never inferred from an existing connection or member order. Until the person explicitly selects their own name on that phone, connect/reconnect/disconnect controls for every member stay unavailable; the name picker remains changeable afterward.
+- Before redirecting to Google for connect/reconnect, show a compact sheet explaining Google's unverified-app warning: tap Advanced if shown, then the underlined "Go to … (unsafe)" link in the red box is Continue; do not tap Back to safety. The sheet has a big Continue to Google button and Cancel.
 - Sync runs on demand and periodically on the server so items can appear without opening the app.
 - Synced items are shared on the board. The source mailbox and calendar remain private.
 - Duplicate items across members are deduplicated.
