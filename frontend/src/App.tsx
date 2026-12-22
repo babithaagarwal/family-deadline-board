@@ -3399,7 +3399,7 @@ export default function App() {
 
       {screen === "add" && (
         <section>
-          <button className="link" onClick={goBoard}>← Board</button>
+          <button type="button" className="back-btn" onClick={goBoard}>← Back</button>
           <h2>Add to the board</h2>
           <div className="upload-card">
             <div className="upload-title">📸 Screenshot or photo</div>
@@ -3431,7 +3431,7 @@ export default function App() {
 
       {screen === "confirm" && (
         <section>
-          <button className="link" onClick={goBoard}>← Board</button>
+          <button type="button" className="back-btn" onClick={goBoard}>← Back</button>
           <h2>{editingProposalIndex >= 0 ? "Edit details" : "Confirm details"}{confirmQueue.length > 0 ? ` (${confirmQueue.length + 1} to check)` : ""}</h2>
           {extracting ? (
             <p className="note" role="status">⏳ Reading your notice…</p>
@@ -3462,7 +3462,7 @@ export default function App() {
 
       {screen === "item" && selected && (
         <section>
-          <button className="link" onClick={goBoard}>← Board</button>
+          <button type="button" className="back-btn" onClick={goBoard}>← Back</button>
           <h2>{selected.title}</h2>
           <p className="meta big">{selected.person} · {selected.category} · {prettyDate(selected.date)}{selected.time ? ` · ${selected.time}` : ""}</p>
           {selected.hosts && <p className="meta big">Hosted by {selected.hosts}</p>}
@@ -3675,7 +3675,7 @@ export default function App() {
 
       {screen === "automatic" && (
         <section>
-          <button className="link" onClick={goBoard}>← Board</button>
+          <button type="button" className="back-btn" onClick={goBoard}>← Back</button>
           <h2>Automatic sync</h2>
           <p className="note"><strong>Each family member connects their own Google account once</strong> — after that SnapNudge <strong>syncs everyone's hourly on its own and sends a notification when something new lands, even when the app is closed</strong> (it also checks when you open the app). Pick <strong>who is connecting</strong>, then <strong>Gmail only, Calendar only, or both</strong> — read-only, Google only asks for what you tick. Items with a title and date <strong>auto-save to the board</strong> (the same item from two members' accounts lands once); anything missing a title or date waits below for Add or Dismiss on a manual Sync now. Each member can disconnect only their own in Settings.</p>
           <div className="connect-card">
@@ -3750,7 +3750,7 @@ export default function App() {
 
       {screen === "menu" && (
         <section>
-          <button className="link" onClick={goBoard}>← Board</button>
+          <button type="button" className="back-btn" onClick={goBoard}>← Back</button>
           <h2>Menu</h2>
           <details className="how-details">
             <summary>How SnapNudge works</summary>
@@ -3860,7 +3860,7 @@ export default function App() {
 
       {screen === "settings" && (
         <section>
-          <button className="link" onClick={goBoard}>← Board</button>
+          <button type="button" className="back-btn" onClick={goBoard}>← Back</button>
           <h2>Settings</h2>
 
           <details className="collapse-card">
