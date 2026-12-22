@@ -12,6 +12,7 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class BoardItemServiceTest {
 
@@ -21,6 +22,19 @@ class BoardItemServiceTest {
     assertEquals(64, hash.length());
     assertEquals(hash, FamilyService.sha256Hex("test-token"));
     assertFalse(hash.contains("test-token"));
+  }
+
+  @Test
+  void calendarAndGmailReminderForSameAppointmentAreDuplicates() {
+    BoardItem calendar = item();
+    calendar.title = "Appointment with Example Orthodontics";
+    calendar.location = "Example Orthodontics, 100 Main St, Town 12345";
+    BoardItem gmail = item();
+    gmail.title = "Appointment reminder from Example Orthodontics";
+    gmail.location = "100 Main St, Town 12345";
+    assertTrue(BoardItemService.isSameAppointment(calendar, gmail));
+    gmail.time = LocalTime.of(13, 20);
+    assertFalse(BoardItemService.isSameAppointment(calendar, gmail));
   }
 
   private static UpdateBoardItemRequest edit(Map<String, Object> body) {

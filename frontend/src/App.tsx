@@ -669,6 +669,19 @@ function dedupeKey(title: string, date: string): string {
   return `${normalized}|${date}`;
 }
 
+// Same appointment from Calendar + Gmail reminder has different
+// titles, so also key on date + time + street number/ZIP.
+function dedupeKeys(title: string, date: string, time?: string,
+                    location?: string): string[] {
+  const keys = [dedupeKey(title, date)];
+  const street = location?.match(/\b(\d{2,6})\b/)?.[1];
+  const zip = location?.match(/\b(\d{5})(?:-\d{4})?\b/)?.[1];
+  if (street && zip && time) {
+    keys.push(`place|${date}|${time.slice(0, 5)}|${street}|${zip}`);
+  }
+  return keys;
+}
+
 // Event location -> Google Maps. A pasted Maps/web link is used as-is;
 // a plain venue/address becomes a Maps search (opens the Maps app on
 // phones), so tapping the location gives directions-ready results.
@@ -1068,13 +1081,20 @@ export default function App() {
   // connects their own account; connectMember picks whose turn it is.
   const [googleConnections, setGoogleConnections] =
     useState<GoogleConnectionSummary[]>([]);
-  const [connectMember, setConnectMember] = useState("");
-  // Who the Connect button acts for: the picked member, else the
-  // first member who has not connected yet, else the first member.
-  const connectMemberName = connectMember && members.includes(connectMember)
-    ? connectMember
-    : members.find(m => !googleConnections.some(c => c.memberName === m))
-      ?? members[0] ?? "";
+  // Only each member connects their own Gmail/Calendar, from their
+  // own phone. This phone remembers who it belongs to; once that
+  // member is connected here, there is no picker for anyone else.
+  const [myMember, setMyMemberState] = useState(
+    () => localStorage.getItem("snapnudge-my-member") ?? "");
+  const setMyMember = (name: string) => {
+    setMyMemberState(name);
+    localStorage.setItem("snapnudge-my-member", name);
+  };
+  const connectMemberName = myMember && members.includes(myMember)
+    ? myMember
+    : googleConnections.length === 1
+      ? googleConnections[0].memberName
+      : members[0] ?? "";
   const connectMemberConnection = googleConnections.find(
     c => c.memberName === connectMemberName);
   const unconnectedMembers = members.filter(
@@ -1372,7 +1392,7 @@ export default function App() {
     setItems(loadCachedItems(id));
     setRoutines(loadCachedRoutines(id)); setRoutinesOpen(false);
     setMembers(familyMembers); setFilter("All");
-    setGoogleConnected(googleConnectedAfter); setConnectedSources([]); setGoogleConnections([]); setConnectMember("");
+    setGoogleConnected(googleConnectedAfter); setConnectedSources([]); setGoogleConnections([]); 
     setProposals([]); setSyncAdded([]); setLastSync(loadLastSync(id));
     try {
       setMemberPhotos(JSON.parse(
@@ -1695,7 +1715,7 @@ export default function App() {
     clearFamilyCookie();
     setFamilyId(""); setInviteCode(""); setFamilyName("");
     setItems([]); setRoutines([]); setMemberPhotos({}); setMembers([]); setFilter("All"); setOnline(null);
-    setGoogleConnected(false); setConnectedSources([]); setGoogleConnections([]); setConnectMember(""); setProposals([]); setSyncAdded([]); setLastSync(null);
+    setGoogleConnected(false); setConnectedSources([]); setGoogleConnections([]); setProposals([]); setSyncAdded([]); setLastSync(null);
     replaceScreen("board");
   }
   useEffect(() => {
@@ -2160,7 +2180,7 @@ export default function App() {
         updateItem(item.id, patch);
       }
       setEditingItemId("");
-      setToast(`Saved ✓ ${title}`);
+      setToast(`Saved changes ✓ ${title}`);
     } catch (e) {
       // Keep the form open with the typed values — nothing is lost.
       setOnline(false);
@@ -2255,7 +2275,7 @@ export default function App() {
         existing = (await listItems(familyId)).map(toBoardItem);
         setItems(existing); setOnline(true);
       } catch { /* keep local items for dedupe */ }
-      const seen = new Set(existing.map(i => dedupeKey(i.title, i.date)));
+      const seen = new Set(existing.flatMap(i => dedupeKeys(i.title, i.date, i.time, i.location)));
       const added: SyncAddedItem[] = [];
       const needsConfirm: GoogleProposal[] = [];
       let skipped = 0;
@@ -2266,8 +2286,9 @@ export default function App() {
           needsConfirm.push(proposal);
           continue;
         }
-        const key = dedupeKey(title, proposal.date);
-        if (seen.has(key)) { skipped++; continue; }
+        const keys = dedupeKeys(title, proposal.date, proposal.time,
+          proposal.location);
+        if (keys.some(k => seen.has(k))) { skipped++; continue; }
         const d = draftFromExtraction(proposal, PEOPLE);
         try {
           const created = await apiAddItem(familyId, {
@@ -2281,7 +2302,7 @@ export default function App() {
           });
           const item = toBoardItem(created);
           added.push({ item, source: proposal.source, connectionId: proposal.connectionId, memberName: proposal.memberName });
-          seen.add(key);
+          keys.forEach(k => seen.add(k));
         } catch {
           // Keep it as a confirm card so Add can be retried.
           addFailed = true;
@@ -2863,30 +2884,33 @@ export default function App() {
               {conn.lastSyncAtMillis ? ` · Last sync ${new Date(conn.lastSyncAtMillis).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}` : ""}
             </span>
           </div>
-          <button type="button" className="link danger-link"
-            disabled={googleDisconnectBusy}
-            onClick={() => void handleDisconnectGoogle(conn)}>
-            Disconnect
-          </button>
+          {conn.memberName === connectMemberName && (
+            <button type="button" className="link danger-link"
+              disabled={googleDisconnectBusy}
+              onClick={() => void handleDisconnectGoogle(conn)}>
+              Disconnect
+            </button>
+          )}
         </div>
       ))}
-      <p className="note">Each member connects their own Google account. Sync reads all of them hourly; duplicates land once. Disconnecting removes only that member.</p>
+      <p className="note">Each member connects their own Google account from their own phone — nobody can connect someone else's. Synced items show on the board to everyone. Sync reads all connected accounts hourly; duplicates land once.</p>
     </div>
   );
   // Who is connecting + source ticks + Connect/Reconnect for them.
   const googleConnectPicker = (
     <>
-      {members.length > 0 && (
-        <label>Who is connecting?
+      {members.length > 0 && !connectMemberConnection && (
+        <label>This phone is
           <select value={connectMemberName}
-            onChange={e => setConnectMember(e.target.value)}>
+            onChange={e => setMyMember(e.target.value)}>
             {members.map(m => (
-              <option key={m} value={m}>
-                {m}{googleConnections.some(c => c.memberName === m) ? " ✓ connected" : ""}
-              </option>
+              <option key={m} value={m}>{m}</option>
             ))}
           </select>
         </label>
+      )}
+      {connectMemberName && (
+        <p className="note">You are connecting <strong>your own</strong> account as {connectMemberName}. Other members connect theirs from their own phones.</p>
       )}
       <label className="source-toggle">
         <input type="checkbox" checked={syncGmail} onChange={e => setSyncGmail(e.target.checked)} />
@@ -2908,10 +2932,10 @@ export default function App() {
               "Couldn't start Google connect — try again in a minute."));
         }}>
         {connectMemberConnection
-          ? `Reconnect ${connectMemberName} / switch account / change sources`
-          : `Connect ${connectMemberName ? `${connectMemberName}'s ` : ""}${googleSourcesLabel || "Gmail & Calendar"}`}
+          ? "Reconnect my account / change sources"
+          : `Connect my ${googleSourcesLabel || "Gmail & Calendar"}`}
       </button>
-      <p className="note">Google will ask which account — pick {connectMemberName ? `${connectMemberName}'s own` : "that member's own"} account. Read-only.</p>
+      <p className="note">Google will ask which account — pick your own account. Read-only.</p>
     </>
   );
 
@@ -3440,19 +3464,23 @@ export default function App() {
           ) : (
             <button className="wide" onClick={() => startEditItem(selected)}>✎ Edit item</button>
           )}
-          <h3>Assign to (tap one or more)</h3>
-          <AssigneeChips people={PEOPLE} value={selected.assignedTo} photos={memberPhotos}
-            ariaLabel="Assign to"
-            onChange={next => void assignOwner(selected, next)} />
-          <p className="note">{selected.category === "shopping" && !selected.date
-              ? "Shopping item — no date, so no reminders. It stays on the shopping list until checked off."
-              : "Reminders: day before + 30 minutes before (no time set: morning of)."}</p>
-          <button className="primary wide" onClick={() => void toggleDone(selected)}>
-            {selected.done ? "Mark not done" : "Mark done ✓"}
-          </button>
-          <button className="danger wide" onClick={() => void removeItem(selected)}>
-            Delete
-          </button>
+          {editingItemId !== selected.id && (
+            <>
+              <h3>Assign to (tap one or more)</h3>
+              <AssigneeChips people={PEOPLE} value={selected.assignedTo} photos={memberPhotos}
+                ariaLabel="Assign to"
+                onChange={next => void assignOwner(selected, next)} />
+              <p className="note">{selected.category === "shopping" && !selected.date
+                  ? "Shopping item — no date, so no reminders. It stays on the shopping list until checked off."
+                  : "Reminders: day before + 30 minutes before (no time set: morning of)."}</p>
+              <button className="wide" onClick={() => void toggleDone(selected)}>
+                {selected.done ? "Mark not done" : "Mark done ✓"}
+              </button>
+              <button className="danger wide" onClick={() => void removeItem(selected)}>
+                Delete
+              </button>
+            </>
+          )}
         </section>
       )}
 
