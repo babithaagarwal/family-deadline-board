@@ -67,9 +67,16 @@ public class BoardItemService {
       if (removed.contains(a.id)) continue;
       for (int j = i + 1; j < all.size(); j++) {
         BoardItem b = all.get(j);
-        if (removed.contains(b.id) || !isSameAppointment(a, b)) continue;
+        if (removed.contains(b.id)
+            || !(isSameAppointment(a, b) || isSameBill(a, b))) continue;
         BoardItem keep = richness(a) >= richness(b) ? a : b;
         BoardItem drop = keep == a ? b : a;
+        // Paid/done on either copy means the merged card is done, so
+        // reminders stop instead of nagging from the duplicate.
+        if (drop.done && !keep.done) {
+          keep.done = true;
+          keep.doneAt = drop.doneAt;
+        }
         if (keep.hosts == null) keep.hosts = drop.hosts;
         if (keep.location == null) keep.location = drop.location;
         if (keep.actionNeeded == null) keep.actionNeeded = drop.actionNeeded;
@@ -112,6 +119,25 @@ public class BoardItemService {
     Set<String> wordsA = titleWords(a.title);
     wordsA.retainAll(titleWords(b.title));
     return wordsA.size() >= 2;
+  }
+
+  // The same bill can arrive twice with slightly different titles
+  // ("... Statement" + "... Bill"). Same due date, same amount and
+  // overlapping title words means one bill, not two.
+  static boolean isSameBill(BoardItem a, BoardItem b) {
+    if (a.date == null || !a.date.equals(b.date)) return false;
+    String amountA = amountKey(a.amount);
+    if (amountA.isEmpty() || !amountA.equals(amountKey(b.amount))) {
+      return false;
+    }
+    Set<String> wordsA = titleWords(a.title);
+    wordsA.retainAll(titleWords(b.title));
+    return wordsA.size() >= 2;
+  }
+
+  private static String amountKey(String amount) {
+    if (amount == null) return "";
+    return amount.replaceAll("[^0-9.]", "");
   }
 
   // Street number + ZIP from an address, e.g. "756|38120".
