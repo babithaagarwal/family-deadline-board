@@ -673,15 +673,36 @@ function dedupeKey(title: string, date: string): string {
   return `${normalized}|${date}`;
 }
 
+// Appointment kind from title/location/category wording, mirroring
+// the backend copy (BoardItemService.appointmentKind).
+function appointmentKind(text: string): string {
+  const all = text.toLowerCase();
+  if (/\b(dental|dentist|dds|d\.d\.s|orthodont\w*)\b/.test(all)) return "dental";
+  if (/\b(doctor|clinic|medical|checkup|check-up|pediatric\w*|physician|hospital|therapy|therapist)\b/.test(all)) return "medical";
+  if (/\b(vision|optometr\w*|eye exam)\b/.test(all)) return "vision";
+  if (/\bappointment\b/.test(all)) return "appointment";
+  return "";
+}
+
 // Same appointment from Calendar + Gmail reminder has different
-// titles, so also key on date + time + street number/ZIP.
+// titles, so also key on date + time + street number/ZIP, and on
+// date + time + person + appointment kind ("Appointment with
+// Example Dentist, D.D.S." vs "dental appointment for Member One"
+// land once even when only one copy carries the address).
 function dedupeKeys(title: string, date: string, time?: string,
-                    location?: string): string[] {
+                    location?: string, person?: string,
+                    category?: string): string[] {
   const keys = [dedupeKey(title, date)];
+  if (!time || !date) return keys;
   const street = location?.match(/\b(\d{2,6})\b/)?.[1];
   const zip = location?.match(/\b(\d{5})(?:-\d{4})?\b/)?.[1];
-  if (street && zip && time) {
+  if (street && zip) {
     keys.push(`place|${date}|${time.slice(0, 5)}|${street}|${zip}`);
+  }
+  const kind = appointmentKind(`${title} ${location ?? ""} ${category ?? ""}`);
+  const who = (person ?? "").trim().toLowerCase();
+  if (kind && who && who !== "everyone") {
+    keys.push(`appt|${date}|${time.slice(0, 5)}|${who}|${kind}`);
   }
   return keys;
 }
@@ -2311,7 +2332,7 @@ export default function App() {
         existing = (await listItems(familyId)).map(toBoardItem);
         setItems(existing); setOnline(true);
       } catch { /* keep local items for dedupe */ }
-      const seen = new Set(existing.flatMap(i => dedupeKeys(i.title, i.date, i.time, i.location)));
+      const seen = new Set(existing.flatMap(i => dedupeKeys(i.title, i.date, i.time, i.location, i.person, i.category)));
       const added: SyncAddedItem[] = [];
       const needsConfirm: GoogleProposal[] = [];
       let skipped = 0;
@@ -2323,7 +2344,7 @@ export default function App() {
           continue;
         }
         const keys = dedupeKeys(title, proposal.date, proposal.time,
-          proposal.location);
+          proposal.location, proposal.person, proposal.category);
         if (keys.some(k => seen.has(k))) { skipped++; continue; }
         const d = draftFromExtraction(proposal, PEOPLE);
         try {
@@ -3205,12 +3226,19 @@ export default function App() {
               <button className="add-pill wide" onClick={() => setScreen("add")}>✎ Type it</button>
             </details>
             <div className="add-pills">
-              {/* Only your own account, from this phone. Other
-                  members connect theirs from their own phones;
-                  no home prompt for them. */}
-              {!connectMemberConnection && (
+              {/* Home prompt is per phone owner: connected owner
+                  sees no big Connect button; unselected phone is
+                  asked whose it is; partial owner is asked only
+                  for the missing source. */}
+              {!connectMemberName ? (
+                <button className="add-pill wide" onClick={() => setScreen("automatic")}>👤 Select your name to connect Gmail/Calendar</button>
+              ) : !connectMemberConnection ? (
                 <button className="add-pill wide" onClick={() => setScreen("automatic")}>✉️ Connect my Gmail/Calendar</button>
-              )}
+              ) : !(connectMemberConnection.sources ?? []).includes("gmail") ? (
+                <button className="add-pill wide" onClick={() => setScreen("automatic")}>✉️ Connect my Gmail</button>
+              ) : !(connectMemberConnection.sources ?? []).includes("calendar") ? (
+                <button className="add-pill wide" onClick={() => setScreen("automatic")}>📅 Connect my Calendar</button>
+              ) : null}
             </div>
             {googleConnected && (
               <p className="note google-home-note">✓ {googleConnections.length > 0

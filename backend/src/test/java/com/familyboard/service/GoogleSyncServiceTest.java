@@ -111,6 +111,102 @@ class GoogleSyncServiceTest {
   }
 
   @Test
+  void broadcastSelectionsAndOpenRegistrationsAreDropped() {
+    List<String> people = List.of("Member One", "Member Two", "Everyone");
+    // Organization announcement in a member's inbox: recipient being
+    // a board member does not make it personal.
+    Map<String, Object> selections = Map.of(
+        "title", "Example Association 2027 Youth Team Selections",
+        "person", "Member One", "category", "signup",
+        "date", "2026-12-31",
+        "actionNeeded", "Register for Youth Team Selections by deadline",
+        "hosts", "Example Association of Example City",
+        "sourceText", "Youth Team Selections | Register by Dec 31",
+        "confidence", 0.9);
+    assertFalse(GoogleSyncService.meaningfulGmail(selections, people));
+    Map<String, Object> openRegistration = Map.of(
+        "title", "Community Classes Registration Open",
+        "person", "Everyone", "category", "event",
+        "date", "2027-01-15",
+        "actionNeeded", "Registration is now open, sign up now",
+        "hosts", "Example Community Center",
+        "sourceText", "Registration open to the public",
+        "confidence", 0.9);
+    assertFalse(GoogleSyncService.meaningfulGmail(openRegistration, people));
+    Map<String, Object> newsletter = Map.of(
+        "title", "Example Association Monthly Newsletter",
+        "person", "Everyone", "category", "event",
+        "date", "2027-01-10", "actionNeeded", "",
+        "hosts", "Example Association",
+        "sourceText", "Monthly newsletter and upcoming events",
+        "confidence", 0.9);
+    assertFalse(GoogleSyncService.meaningfulGmail(newsletter, people));
+  }
+
+  @Test
+  void personalRegistrationSelectionInviteAndSchoolActionAreKept() {
+    List<String> people = List.of("Member One", "Member Two", "Everyone");
+    Map<String, Object> selected = Map.of(
+        "title", "Youth Team Selections",
+        "person", "Member Two", "category", "signup",
+        "date", "2026-12-31",
+        "actionNeeded", "Member Two has been selected for the youth team",
+        "hosts", "Example Association",
+        "sourceText", "Member Two has been selected | confirm by Dec 31",
+        "confidence", 0.9);
+    assertTrue(GoogleSyncService.meaningfulGmail(selected, people));
+    Map<String, Object> registered = Map.of(
+        "title", "Community Class Registration",
+        "person", "Member Two", "category", "signup",
+        "date", "2027-01-15",
+        "actionNeeded", "Registration confirmed for Member Two",
+        "hosts", "Example Community Center",
+        "sourceText", "Your registration is confirmed",
+        "confidence", 0.9);
+    assertTrue(GoogleSyncService.meaningfulGmail(registered, people));
+    Map<String, Object> invite = Map.of(
+        "title", "Example Family Celebration",
+        "person", "Everyone", "category", "event",
+        "date", "2027-01-20",
+        "actionNeeded", "Please RSVP by Jan 10",
+        "hosts", "Host One and Host Two",
+        "sourceText", "You are invited | Hosted by Host One and Host Two",
+        "confidence", 0.9);
+    assertTrue(GoogleSyncService.meaningfulGmail(invite, people));
+    Map<String, Object> schoolForm = Map.of(
+        "title", "Field Trip Permission Slip",
+        "person", "Member Two", "category", "school",
+        "date", "2027-01-12",
+        "actionNeeded", "Please sign and return the permission slip",
+        "hosts", "", "sourceText", "Permission slip for Member Two",
+        "confidence", 0.9);
+    assertTrue(GoogleSyncService.meaningfulGmail(schoolForm, people));
+    Map<String, Object> bill = Map.of(
+        "title", "Example Clinic Bill", "person", "Member One",
+        "category", "bill", "date", "2027-01-05",
+        "actionNeeded", "Make a payment", "amount", "$50.00",
+        "hosts", "", "sourceText", "Amount due $50.00",
+        "confidence", 0.9);
+    assertTrue(GoogleSyncService.meaningfulGmail(bill, people));
+  }
+
+  @Test
+  void sameDentalAppointmentDifferentTitlesSharesDedupeKey() {
+    var calendarKeys = GoogleSyncService.dedupeKeys(
+        "Appointment with Example Dentist, D.D.S.", "2026-12-23",
+        "11:00", "Example Dentist, 100 Main St, Town 12345",
+        "Member One", "event");
+    var gmailKeys = GoogleSyncService.dedupeKeys(
+        "dental appointment for Member One", "2026-12-23",
+        "11:00", "", "Member One", "appointment");
+    assertTrue(calendarKeys.stream().anyMatch(gmailKeys::contains));
+    var otherPersonKeys = GoogleSyncService.dedupeKeys(
+        "dental appointment for Member Two", "2026-12-23",
+        "11:00", "", "Member Two", "appointment");
+    assertFalse(calendarKeys.stream().anyMatch(otherPersonKeys::contains));
+  }
+
+  @Test
   void hourlySyncItemKeepsWhoseAccountItCameFrom() {
     Family family = new Family();
     BoardItem item = GoogleSyncService.toBoardItem(family, Map.of(
