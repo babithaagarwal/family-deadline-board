@@ -44,6 +44,31 @@ class BoardItemServiceTest {
   }
 
   @Test
+  void dentalAppointmentDifferentTitlesNoSharedAddressAreDuplicates() {
+    BoardItem calendar = item();
+    calendar.title = "Appointment with Example Dentist, D.D.S.";
+    calendar.person = "Member One";
+    calendar.category = "event";
+    calendar.location = "Example Dentist, 100 Main St, Town 12345";
+    BoardItem gmail = item();
+    gmail.title = "dental appointment for Member One";
+    gmail.person = "Member One";
+    gmail.category = "appointment";
+    gmail.location = null;
+    gmail.actionNeeded = "Attend dental appointment";
+    assertTrue(BoardItemService.isSameAppointment(calendar, gmail));
+    // A different person at the same time is a different appointment.
+    gmail.person = "Member Two";
+    gmail.title = "dental appointment for Member Two";
+    assertFalse(BoardItemService.isSameAppointment(calendar, gmail));
+    // Two different known addresses stay separate.
+    gmail.person = "Member One";
+    gmail.title = "dental appointment for Member One";
+    gmail.location = "Other Dentist, 200 Oak St, Town 12345";
+    assertFalse(BoardItemService.isSameAppointment(calendar, gmail));
+  }
+
+  @Test
   void statementAndBillForSameAmountAreDuplicates() {
     BoardItem statement = item();
     statement.title = "Example Clinic Healthcare Statement";

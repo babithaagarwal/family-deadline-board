@@ -61,11 +61,12 @@ Examples in docs and tests use `Example Family`, `Member One`, and `Member Two`.
 
 - Each member may connect their own Google account with read-only Gmail and/or Calendar access.
 - A phone's owner is never inferred from an existing connection or member order. Until the person explicitly selects their own name on that phone, connect/reconnect/disconnect controls for every member stay unavailable; the name picker remains changeable afterward.
+- The board-home connect prompt follows the phone owner: an owner connected to both Gmail and Calendar sees no big Connect button (only the compact connected line); an unselected phone is asked to select its owner's name; an unconnected owner sees Connect my Gmail/Calendar; a partially connected owner is asked only for the missing source (Connect my Gmail or Connect my Calendar).
 - Before redirecting to Google for connect/reconnect, show a compact sheet explaining Google's unverified-app warning: tap Advanced if shown, then the underlined "Go to … (unsafe)" link in the red box is Continue; do not tap Back to safety. The sheet has a big Continue to Google button and Cancel.
 - Sync runs on demand and periodically on the server so items can appear without opening the app.
 - Synced items are shared on the board. The source mailbox and calendar remain private.
 - Synced items keep whose account they came from (member name only, never the email address) and show it compactly on the card and detail, e.g. "From Member One · Gmail" or "From Member Two · Calendar". Manual, photo, and voice items show no source label.
-- Duplicate items across members are deduplicated.
+- Duplicate items across members are deduplicated. The same appointment arriving with different titles (for example a Calendar event naming the provider and a Gmail reminder naming the appointment kind) lands once when person, date, time, and appointment kind match, even if only one copy carries the address; two different known addresses remain separate.
 - Disconnecting one member does not affect other members.
 - Settings shows trustworthy sync status: connected member/source, last sync time, and added counts when known.
 
@@ -118,6 +119,7 @@ Gmail sync keeps only meaningful future items, such as:
 
 Gmail sync rejects:
 
+- General organization announcements: team or committee selections, registrations/applications/enrollment open to the public or community, tryouts, newsletters, bulletins, and broadcasts. These are kept only when the email shows a named family member is personally registered, selected, invited, or confirmed, an RSVP addressed to them, or a school/payment/appointment action for their child/member. A generic "register by the deadline" announcement is not a family sign-up, and the recipient merely being a board member does not make a broadcast personal. Broadcast items already on the board from Gmail are cleaned up on load/sync; manual and Calendar items are not touched by this rule.
 - Sales, deals, newsletters, and holiday notes.
 - Job alerts, job listings, and generic opportunities.
 - Build, deployment, source-control, and hosting notifications.

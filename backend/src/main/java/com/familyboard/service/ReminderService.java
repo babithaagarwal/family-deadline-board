@@ -204,6 +204,7 @@ public class ReminderService {
       if (past.contains(item)) continue;
       String original = (item.title == null ? "" : item.title) + " "
           + (item.actionNeeded == null ? "" : item.actionNeeded) + " "
+          + (item.hosts == null ? "" : item.hosts) + " "
           + (item.sourceText == null ? "" : item.sourceText) + " "
           + (item.location == null ? "" : item.location) + " "
           + (item.amount == null ? "" : item.amount);
@@ -242,7 +243,33 @@ public class ReminderService {
           .contains(item.category == null ? "" : item.category);
       boolean clutterCategory = legacyCategory
           || "signup".equals(item.category);
-      if (((saleClutter && !realCoupon) && (synced || legacyCategory))
+      // Gmail broadcast announcements already on the board (team /
+      // committee selections, open registrations, newsletters) go
+      // too, unless the item shows a personal registration/invite/
+      // school action for a named member. Manual and Calendar items
+      // are never touched by this rule.
+      boolean broadcastClutter = "gmail".equals(item.source)
+          && List.of("signup", "event", "school", "other")
+              .contains(item.category == null ? "" : item.category)
+          && (GoogleSyncService.broadcastAnnouncement(all)
+              || (("signup".equals(item.category)
+                      || "event".equals(item.category))
+                  && all.matches(".*\\b(register|registration"
+                      + "|sign[ -]?up|enroll|enrollment|applications?)\\b.*")))
+          && !GoogleSyncService.personalToFamily(
+              java.util.Map.of(
+                  "title", item.title == null ? "" : item.title,
+                  "person", item.person == null ? "" : item.person,
+                  "category", item.category == null ? "" : item.category,
+                  "actionNeeded",
+                      item.actionNeeded == null ? "" : item.actionNeeded,
+                  "hosts", item.hosts == null ? "" : item.hosts,
+                  "sourceText",
+                      item.sourceText == null ? "" : item.sourceText),
+              all, original,
+              item.person == null ? List.of() : List.of(item.person));
+      if (broadcastClutter
+          || ((saleClutter && !realCoupon) && (synced || legacyCategory))
           || (promoCredit && !realCoupon && !coreCategory
               && (synced || legacyCategory
                   || "signup".equals(item.category)))

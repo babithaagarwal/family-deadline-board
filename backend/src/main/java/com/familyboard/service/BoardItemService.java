@@ -78,6 +78,10 @@ public class BoardItemService {
           keep.done = true;
           keep.doneAt = drop.doneAt;
         }
+        if ((keep.person == null || "Everyone".equals(keep.person))
+            && drop.person != null && !"Everyone".equals(drop.person)) {
+          keep.person = drop.person;
+        }
         if (keep.hosts == null) keep.hosts = drop.hosts;
         if (keep.source == null) keep.source = drop.source;
         if (keep.sourceMember == null) keep.sourceMember = drop.sourceMember;
@@ -116,12 +120,50 @@ public class BoardItemService {
     if (a.date == null || !a.date.equals(b.date)) return false;
     if (a.time == null || !a.time.equals(b.time)) return false;
     String placeA = placeKey(a.location);
-    if (placeA.isEmpty() || !placeA.equals(placeKey(b.location))) {
-      return false;
-    }
+    String placeB = placeKey(b.location);
+    boolean samePlace = !placeA.isEmpty() && placeA.equals(placeB);
     Set<String> wordsA = titleWords(a.title);
     wordsA.retainAll(titleWords(b.title));
-    return wordsA.size() >= 2;
+    if (samePlace && wordsA.size() >= 2) return true;
+    // Same person, same date/time, same appointment kind (dental,
+    // medical, …) is one appointment even when titles share no words
+    // ("Appointment with Example Dentist, D.D.S." vs "dental
+    // appointment for Member One") and only one copy has an address.
+    // Two different known addresses still mean two appointments.
+    if (!placeA.isEmpty() && !placeB.isEmpty() && !samePlace) return false;
+    String kindA = appointmentKind(appointmentText(a));
+    String kindB = appointmentKind(appointmentText(b));
+    if (kindA.isEmpty() || !kindA.equals(kindB)) return false;
+    boolean samePerson = a.person != null && b.person != null
+        && !"Everyone".equalsIgnoreCase(a.person)
+        && a.person.equalsIgnoreCase(b.person);
+    return samePerson || samePlace;
+  }
+
+  private static String appointmentText(BoardItem item) {
+    return (item.title == null ? "" : item.title) + " "
+        + (item.location == null ? "" : item.location) + " "
+        + (item.actionNeeded == null ? "" : item.actionNeeded) + " "
+        + (item.category == null ? "" : item.category);
+  }
+
+  // Appointment kind from title/location/category wording, or "" when
+  // the item does not look like an appointment at all. Shared with
+  // Google sync dedupe keys (keep the frontend copy in line).
+  static String appointmentKind(String text) {
+    String all = (text == null ? "" : text).toLowerCase(Locale.ROOT);
+    if (all.matches(".*\\b(dental|dentist|dds|d\\.d\\.s|orthodont\\w*)\\b.*")) {
+      return "dental";
+    }
+    if (all.matches(".*\\b(doctor|clinic|medical|checkup|check-up"
+        + "|pediatric\\w*|physician|hospital|therapy|therapist)\\b.*")) {
+      return "medical";
+    }
+    if (all.matches(".*\\b(vision|optometr\\w*|eye exam)\\b.*")) {
+      return "vision";
+    }
+    if (all.matches(".*\\bappointment\\b.*")) return "appointment";
+    return "";
   }
 
   // The same bill can arrive twice with slightly different titles

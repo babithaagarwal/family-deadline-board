@@ -438,7 +438,8 @@ public class GoogleSyncService {
           for (Map<String, Object> proposal : outcome.proposals()) {
             Set<String> keys = dedupeKeys(str(proposal.get("title")),
                 str(proposal.get("date")), str(proposal.get("time")),
-                str(proposal.get("location")));
+                str(proposal.get("location")), str(proposal.get("person")),
+                str(proposal.get("category")));
             if (!str(proposal.get("title")).isBlank()
                 && !str(proposal.get("date")).isBlank()
                 && keys.stream().anyMatch(known::contains)) {
@@ -636,7 +637,7 @@ public class GoogleSyncService {
         for (Map.Entry<String, String> e : texts.entrySet()) {
           Map<String, Object> cash = earnedCashDraft(e.getValue(), today);
           if (cash == null) continue;
-          String reason = addDraft(proposals, cash, source, today);
+          String reason = addDraft(proposals, cash, source, today, people);
           processed.add(e.getKey());
           if ("kept".equals(reason)) kept++;
           else reasons.merge(reason, 1, Integer::sum);
@@ -683,7 +684,7 @@ public class GoogleSyncService {
             continue;
           }
           String reason = addDraft(proposals, calendarDraft(text, people),
-              source, today);
+              source, today, people);
           if ("kept".equals(reason)) kept++;
           else reasons.merge(reason, 1, Integer::sum);
         }
@@ -715,7 +716,8 @@ public class GoogleSyncService {
     for (BoardItem item : items.findByFamilyIdOrderByDateAscTimeAsc(familyId)) {
       keys.addAll(dedupeKeys(item.title,
           item.date == null ? "" : item.date.toString(),
-          item.time == null ? "" : item.time.toString(), item.location));
+          item.time == null ? "" : item.time.toString(), item.location,
+          item.person, item.category));
     }
     return keys;
   }
@@ -779,7 +781,8 @@ public class GoogleSyncService {
           BoardItem item = toBoardItem(family, proposal, people);
           if (item == null) continue;
           Set<String> keys = dedupeKeys(item.title, item.date.toString(),
-              item.time == null ? "" : item.time.toString(), item.location);
+              item.time == null ? "" : item.time.toString(), item.location,
+              item.person, item.category);
           if (keys.stream().anyMatch(seen::contains)) continue;
           seen.addAll(keys);
           added.add(items.save(item));
@@ -862,14 +865,30 @@ public class GoogleSyncService {
   // Same dedupe keys as the frontend: normalized title + date, plus
   // date + time + street/ZIP so a Calendar event and a Gmail
   // reminder for the same appointment (different titles) land once.
-  private static Set<String> dedupeKeys(String title, String date,
-                                        String time, String location) {
+  // Also date + time + person + appointment kind (dental/medical/…)
+  // so "Appointment with Example Dentist, D.D.S." and "dental
+  // appointment for Member One" at the same time land once even when
+  // only one copy carries the address.
+  static Set<String> dedupeKeys(String title, String date,
+                                String time, String location,
+                                String person, String category) {
     Set<String> keys = new HashSet<>();
     keys.add(dedupeKey(title, date));
+    if (time == null || time.isBlank() || date == null || date.isBlank()) {
+      return keys;
+    }
+    String hhmm = time.substring(0, Math.min(5, time.length()));
     String place = BoardItemService.placeKey(location);
-    if (!place.isEmpty() && time != null && !time.isBlank()
-        && date != null && !date.isBlank()) {
-      keys.add("place|" + date + "|" + time.substring(0, 5) + "|" + place);
+    if (!place.isEmpty()) {
+      keys.add("place|" + date + "|" + hhmm + "|" + place);
+    }
+    String kind = BoardItemService.appointmentKind(
+        (title == null ? "" : title) + " "
+            + (location == null ? "" : location) + " "
+            + (category == null ? "" : category));
+    String who = person == null ? "" : person.trim().toLowerCase(Locale.ROOT);
+    if (!kind.isEmpty() && !who.isEmpty() && !"everyone".equals(who)) {
+      keys.add("appt|" + date + "|" + hhmm + "|" + who + "|" + kind);
     }
     return keys;
   }
@@ -957,11 +976,11 @@ public class GoogleSyncService {
       if (cash != null && (draft == null
           || str(draft.get("title")).isBlank()
           || !todayOrFutureDate(draft.get("date"), today, true))) {
-        return addDraft(proposals, cash, source, today);
+        return addDraft(proposals, cash, source, today, people);
       }
     }
     if (draft == null) return "aiFailed";
-    return addDraft(proposals, draft, source, today);
+    return addDraft(proposals, draft, source, today, people);
   }
 
   // Earned dollar cash/rewards parsed straight from the email, no AI:
@@ -1040,14 +1059,14 @@ public class GoogleSyncService {
 
   private String addDraft(List<Map<String, Object>> proposals,
                           Map<String, Object> draft, String source,
-                          String today) {
+                          String today, List<String> people) {
     boolean gmail = "gmail".equals(source);
     if (draft == null) return "empty";
     if (str(draft.get("title")).isBlank()) return "notMeaningful";
     if (!todayOrFutureDate(draft.get("date"), today, gmail)) {
       return str(draft.get("date")).isBlank() ? "noDate" : "pastDate";
     }
-    if (gmail && !meaningfulGmail(draft)) return "filtered";
+    if (gmail && !meaningfulGmail(draft, people)) return "filtered";
     Map<String, Object> proposal = new LinkedHashMap<>(draft);
     proposal.put("source", source);
     proposals.add(proposal);
@@ -1144,6 +1163,11 @@ public class GoogleSyncService {
   // Gmail sync. Job alerts, build/deployment mail, and trade
   // confirmations never do.
   static boolean meaningfulGmail(Map<String, Object> draft) {
+    return meaningfulGmail(draft, List.of());
+  }
+
+  static boolean meaningfulGmail(Map<String, Object> draft,
+                                 List<String> people) {
     String title = str(draft.get("title"));
     String category = str(draft.get("category")).toLowerCase(Locale.ROOT);
     String action = str(draft.get("actionNeeded"));
@@ -1201,6 +1225,29 @@ public class GoogleSyncService {
       return realJobAction(all, original)
           && !str(draft.get("date")).isBlank();
     }
+    // General organization announcements never auto-add: team or
+    // committee selections, registrations/applications open to the
+    // public or community, newsletters/bulletins/broadcasts. They
+    // survive only when the mail is personal to this family — a named
+    // member is registered/selected/invited, an RSVP addressed to
+    // them, or a school/payment/appointment action for their child.
+    // Bills, appointments, and real coupons are personal by nature
+    // and are decided by their own rules below/above.
+    if (!"bill".equals(category) && !"appointment".equals(category)
+        && !"coupon".equals(category)
+        && broadcastAnnouncement(all)
+        && !personalToFamily(draft, all, original, people)) {
+      return false;
+    }
+    // A generic "register / sign up by the deadline" for an
+    // organization event is a broadcast, not a family sign-up, unless
+    // the mail shows this family is already registered/invited.
+    if (("signup".equals(category) || "event".equals(category))
+        && all.matches(".*\\b(register|registration|sign[ -]?up|enroll"
+            + "|enrolment|enrollment|applications?)\\b.*")
+        && !personalToFamily(draft, all, original, people)) {
+      return false;
+    }
     java.util.regex.Matcher pct =
         java.util.regex.Pattern.compile("(\\d{1,3})\\s*%").matcher(all);
     int maxPct = -1;
@@ -1228,6 +1275,81 @@ public class GoogleSyncService {
     return all.matches(".*(delivery|delivered|arriving|package|payment due"
         + "|amount due|balance due|bill|tuition|permission slip|form due"
         + "|appointment|rsvp|deadline).*");
+  }
+
+  // Broadcast wording: selections, open registrations/applications,
+  // community/public announcements, newsletters and bulletins.
+  static boolean broadcastAnnouncement(String all) {
+    return all.matches(".*(\\b(team|youth|committee|board|club) selections?\\b"
+        + "|\\bselections? (are )?(open|announced|begin|start)\\b"
+        + "|\\btryouts?\\b|\\bauditions? (are )?open\\b"
+        + "|\\b(registration|applications?|enroll?ment|sign[ -]?ups?)"
+        + " (is |are )?(now )?open\\b"
+        + "|\\bnow (registering|accepting|enrolling)\\b"
+        + "|\\bregister now\\b|\\bsign up now\\b"
+        + "|\\bcall for (applications|nominations|volunteers|entries)\\b"
+        + "|\\bnominations (are )?open\\b"
+        + "|\\b(community|public|general) announcement\\b"
+        + "|\\bannouncement\\b.*\\b(community|members|families|parents)\\b"
+        + "|\\bnewsletter\\b|\\bbulletin\\b|\\bbroadcast\\b"
+        + "|\\ball are welcome\\b|\\beveryone (is )?welcome\\b"
+        + "|\\bopen to (the )?(public|community|all)\\b"
+        + "|\\bspots (are )?available\\b|\\blimited spots\\b"
+        + "|\\bjoin us for\\b|\\bupcoming events\\b"
+        + "|\\bmonthly meeting\\b|\\bgeneral (meeting|announcement)\\b).*");
+  }
+
+  // Personal to this family: a named member is registered, selected,
+  // invited or confirmed; an RSVP/invitation addressed to them; or a
+  // school/payment/appointment action for their child/member. The
+  // recipient merely being a member (person field) is not enough —
+  // broadcasts land in a member's inbox too.
+  static boolean personalToFamily(Map<String, Object> draft, String all,
+                                  String original, List<String> people) {
+    if (all.matches(".*(you (are|'re) invited|you have been (selected"
+        + "|invited|registered|confirmed|accepted)"
+        + "|your (registration|application|enrollment|appointment"
+        + "|child|student|son|daughter|rsvp)\\b"
+        + "|registration (is )?confirmed|you('re| are) registered"
+        + "|invitation for you|rsvp (to|by|at)\\b.*\\bhost"
+        + "|please rsvp|kindly rsvp"
+        + "|permission slip|form due|please (sign|return)"
+        + "|payment due|amount due|balance due|tuition due"
+        + "|appointment (confirmed|reminder)|your appointment).*")) {
+      return true;
+    }
+    List<String> members = new ArrayList<>();
+    if (people != null) {
+      for (String name : people) {
+        if (name != null && !name.isBlank()
+            && !"Everyone".equalsIgnoreCase(name.trim())) {
+          members.add(name.trim());
+        }
+      }
+    }
+    String person = str(draft.get("person"));
+    if (members.isEmpty() && !person.isBlank()
+        && !"Everyone".equalsIgnoreCase(person)) {
+      members.add(person);
+    }
+    for (String name : members) {
+      String quoted = java.util.regex.Pattern.quote(
+          name.toLowerCase(Locale.ROOT));
+      // Named member as the subject of a personal state/action.
+      if (all.matches(".*(?<![a-z])" + quoted + "(?:'s|’s)?"
+          + " (is|has been|was|will be)? ?(registered|selected|invited"
+          + "|confirmed|accepted|enrolled|scheduled|due)\\b.*")
+          || all.matches(".*\\b(register|registered|selected|invited"
+              + "|confirmed|enroll|enrolled|appointment|form"
+              + "|permission slip|rsvp|sign up)"
+              + " for (?<![a-z])" + quoted + "(?![a-z]).*")
+          || all.matches(".*(?<![a-z])" + quoted + "(?:'s|’s)"
+              + " (appointment|school|class|teacher|grade|team|practice"
+              + "|recital|game|registration|form|deadline)\\b.*")) {
+        return true;
+      }
+    }
+    return false;
   }
 
   // Interview scheduled/invited, phone screen, assessment due, or
