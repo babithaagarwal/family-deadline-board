@@ -33,6 +33,8 @@ interface BoardItem {
   assignedTo?: string;
   done: boolean;
   sourceText?: string;
+  source?: string; // gmail|calendar for synced items
+  sourceMember?: string; // member name whose account it came from
 }
 
 type RoutineKind = "medicine" | "vitamin" | "pregnancy" | "kids" | "habit" | "other";
@@ -596,6 +598,8 @@ function toBoardItem(api: ApiBoardItem): BoardItem {
     assignedTo: api.assignedTo ?? "",
     done: Boolean(api.done),
     sourceText: api.sourceText ?? undefined,
+    source: api.source ?? undefined,
+    sourceMember: api.sourceMember ?? undefined,
   };
 }
 
@@ -704,6 +708,14 @@ function LocationLink({ location, className }: { location?: string; className?: 
   );
 }
 
+// Whose account a synced item came from, e.g. "From Member One · Gmail".
+// Manual/photo/voice items have no source, so no label.
+function sourceLabel(item: { source?: string; sourceMember?: string }): string {
+  if (item.source !== "gmail" && item.source !== "calendar") return "";
+  const where = item.source === "gmail" ? "Gmail" : "Calendar";
+  return item.sourceMember ? `From ${item.sourceMember} · ${where}` : `From ${where}`;
+}
+
 interface SyncAddedItem { item: BoardItem; source: GoogleSource; connectionId?: string; memberName?: string; }
 
 // Last completed sync + how many new items it added per source,
@@ -744,6 +756,7 @@ interface Draft {
   title: string; person: Person; hosts: string; category: Category; date: string; time: string;
   location: string; amount: string; actionNeeded: string; assignedTo: Person | "";
   sourceText: string; imageUrl?: string;
+  source?: string; sourceMember?: string; // Google proposal origin, if any
   confidence?: number; // AI extraction confidence 0-1, when AI read it
   aiRead?: boolean; // true when fields came from AI extraction
 }
@@ -2009,7 +2022,7 @@ export default function App() {
       const saved = await saveDraft(draft, false, { stay: true });
       if (saved && proposal) {
         setProposals(prev => prev.filter((_, i) => i !== editingProposalIndex));
-        setSyncAdded(prev => [...prev, { item: saved, source: proposal.source }]);
+        setSyncAdded(prev => [...prev, { item: saved, source: proposal.source, connectionId: proposal.connectionId, memberName: proposal.memberName }]);
       }
       setEditingProposalIndex(-1);
       setDraft(emptyDraft()); setExtractNote("");
@@ -2066,6 +2079,7 @@ export default function App() {
       location: toSave.location || undefined, amount: toSave.amount || undefined,
       actionNeeded: toSave.actionNeeded || undefined, assignedTo: toSave.assignedTo || "Everyone",
       done: false, sourceText: toSave.sourceText || undefined,
+      source: toSave.source, sourceMember: toSave.sourceMember,
     };
     let saved = localItem;
     let synced = false;
@@ -2080,6 +2094,7 @@ export default function App() {
           actionNeeded: localItem.actionNeeded,
           assignedTo: localItem.assignedTo || "Everyone",
           done: false, sourceText: localItem.sourceText,
+          source: localItem.source, sourceMember: localItem.sourceMember,
         });
         saved = toBoardItem(created);
         synced = true; setOnline(true);
@@ -2319,7 +2334,7 @@ export default function App() {
             amount: d.amount || undefined, actionNeeded: d.actionNeeded || undefined,
             assignedTo: d.assignedTo || "Everyone",
             done: false, sourceText: d.sourceText || undefined,
-            source: proposal.source,
+            source: proposal.source, sourceMember: proposal.memberName,
           });
           const item = toBoardItem(created);
           added.push({ item, source: proposal.source, connectionId: proposal.connectionId, memberName: proposal.memberName });
@@ -2468,7 +2483,7 @@ export default function App() {
         amount: d.amount || undefined, actionNeeded: d.actionNeeded || undefined,
         assignedTo: d.assignedTo || "Everyone",
         done: false, sourceText: d.sourceText || undefined,
-        source: proposal.source,
+        source: proposal.source, sourceMember: proposal.memberName,
       });
       const item = toBoardItem(created);
       setItems(prev => [...prev, item]);
@@ -2485,7 +2500,8 @@ export default function App() {
   function editProposal(proposal: GoogleProposal, index: number) {
     setEditingProposalIndex(index);
     setConfirmQueue([]);
-    setDraft(draftFromExtraction(proposal, PEOPLE));
+    setDraft({ ...draftFromExtraction(proposal, PEOPLE),
+      source: proposal.source, sourceMember: proposal.memberName });
     setExtractNote("");
     setScreen("confirm");
   }
@@ -3411,6 +3427,7 @@ export default function App() {
                       <strong>{item.title}</strong>
                       <span className="meta">{item.person} · {prettyDate(item.date)}{item.time ? ` · ${item.time}` : ""}{item.amount ? ` · ${item.amount}` : ""}</span>
                       {item.hosts && <span className="meta">Hosted by {item.hosts}</span>}
+                      {sourceLabel(item) && <span className="meta">{sourceLabel(item)}</span>}
                       {item.actionNeeded && <span className="meta">{item.actionNeeded}</span>}
                       <LocationLink location={item.location} className="meta" />
                       {parseAssignees(item.assignedTo).length > 0 || item.person === "Everyone"
@@ -3519,6 +3536,7 @@ export default function App() {
           <h2>{selected.title}</h2>
           <p className="meta big">{selected.person} · {selected.category} · {prettyDate(selected.date)}{selected.time ? ` · ${selected.time}` : ""}</p>
           {selected.hosts && <p className="meta big">Hosted by {selected.hosts}</p>}
+          {sourceLabel(selected) && <p className="meta big">{sourceLabel(selected)}</p>}
           {selected.location?.trim() && (
             <p className="meta big"><LocationLink location={selected.location} /></p>
           )}
@@ -3754,7 +3772,7 @@ export default function App() {
               <div className="card-main">
                 <strong>{entry.item.title}</strong>
                 <span className="meta">
-                  {entry.source === "gmail" ? "✉️ Gmail" : "📅 Calendar"} · {entry.item.person} · {entry.item.category}
+                  {entry.memberName ? `From ${entry.memberName} · ` : ""}{entry.source === "gmail" ? "✉️ Gmail" : "📅 Calendar"} · {entry.item.person} · {entry.item.category}
                   {` · ${prettyDate(entry.item.date)}`}{entry.item.time ? ` · ${entry.item.time}` : ""}
                   {entry.item.amount ? ` · ${entry.item.amount}` : ""}
                 </span>
@@ -3778,7 +3796,7 @@ export default function App() {
               <div className="card-main">
                 <strong>{proposal.title || "Untitled item"}</strong>
                 <span className="meta">
-                  {proposal.source === "gmail" ? "✉️ Gmail" : "📅 Calendar"} · {proposal.person || "Everyone"} · {proposal.category}
+                  {proposal.memberName ? `From ${proposal.memberName} · ` : ""}{proposal.source === "gmail" ? "✉️ Gmail" : "📅 Calendar"} · {proposal.person || "Everyone"} · {proposal.category}
                   {proposal.date ? ` · ${prettyDate(proposal.date)}` : ""}{proposal.time ? ` · ${proposal.time}` : ""}
                   {proposal.amount ? ` · ${proposal.amount}` : ""}
                 </span>

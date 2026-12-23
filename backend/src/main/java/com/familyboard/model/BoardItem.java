@@ -35,5 +35,9 @@ public class BoardItem {
   // Where it came from: gmail|calendar for Google-synced items, else null.
   // Past synced items auto-delete daily; manual items never do.
   public String source;
+  // Board-member name whose Google account it came from (name only,
+  // never the email address); null for manual/photo/voice items and
+  // rows that predate this column.
+  @Column(length = 40) public String sourceMember;
   public Double confidence;
 }

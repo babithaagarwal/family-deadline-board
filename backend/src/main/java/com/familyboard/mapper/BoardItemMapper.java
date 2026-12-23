@@ -11,6 +11,6 @@ public final class BoardItemMapper {
         item.id, item.familyId, item.title, item.person, item.hosts,
         item.category, item.date, item.time, item.location, item.amount,
         item.actionNeeded, item.assignedTo, item.done, item.doneAt,
-        item.sourceText, item.source, item.confidence);
+        item.sourceText, item.source, item.sourceMember, item.confidence);
   }
 }

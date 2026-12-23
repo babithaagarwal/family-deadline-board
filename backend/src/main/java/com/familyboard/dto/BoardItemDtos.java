@@ -28,6 +28,7 @@ public final class BoardItemDtos {
       Boolean done,
       @Size(max = 2000) String sourceText,
       @Size(max = 40) String source,
+      @Size(max = 40) String sourceMember,
       @DecimalMin("0.0") @DecimalMax("1.0") Double confidence) {}
 
   /**
@@ -94,5 +95,6 @@ public final class BoardItemDtos {
       Instant doneAt,
       String sourceText,
       String source,
+      String sourceMember,
       Double confidence) {}
 }

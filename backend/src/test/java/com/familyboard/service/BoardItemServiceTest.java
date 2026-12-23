@@ -1,18 +1,24 @@
 package com.familyboard.service;
 
+import com.familyboard.dto.BoardItemDtos.CreateBoardItemRequest;
 import com.familyboard.dto.BoardItemDtos.UpdateBoardItemRequest;
 import com.familyboard.model.BoardItem;
+import com.familyboard.repository.BoardItemRepository;
 import org.junit.jupiter.api.Test;
 
 import java.time.LocalDate;
 import java.time.LocalTime;
 import java.util.HashMap;
+import java.util.UUID;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 class BoardItemServiceTest {
 
@@ -136,6 +142,30 @@ class BoardItemServiceTest {
         BoardItemService.applyItemEdit(item, edit(Map.of("title", " "))));
     assertEquals("Pick a valid date",
         BoardItemService.applyItemEdit(item, edit(Map.of("date", "2026-02-30"))));
+  }
+
+  @Test
+  void createKeepsSourceMemberOnlyForSyncedItems() {
+    BoardItemRepository repo = mock(BoardItemRepository.class);
+    when(repo.save(any(BoardItem.class)))
+        .thenAnswer(inv -> inv.getArgument(0));
+    BoardItemService service = new BoardItemService(repo,
+        mock(FamilyService.class), mock(ReminderService.class),
+        mock(FamilyAccessService.class));
+    UUID familyId = UUID.randomUUID();
+    var synced = service.create(familyId, new CreateBoardItemRequest(
+        "School concert", "Member Two", null, "school",
+        LocalDate.of(2026, 12, 23), null, null, null, null,
+        "Member Two", false, null, "gmail", " Member One ", 0.9));
+    assertEquals("gmail", synced.source());
+    assertEquals("Member One", synced.sourceMember());
+    // Manual items never carry a source member, even if sent one.
+    var manual = service.create(familyId, new CreateBoardItemRequest(
+        "Dentist", "Member Two", null, "appointment",
+        LocalDate.of(2026, 12, 23), null, null, null, null,
+        "Member Two", false, null, null, "Member One", null));
+    assertNull(manual.source());
+    assertNull(manual.sourceMember());
   }
 
   @Test

@@ -1239,6 +1239,12 @@ components:
           type: string
           nullable: true
           enum: [gmail, calendar, null]
+        sourceMember:
+          type: string
+          nullable: true
+          maxLength: 40
+          description: Board-member name whose Google account the item came from (name only, never an email address); null for manual, photo, or voice items.
+          example: Member One
         confidence:
           type: number
           nullable: true
@@ -1348,6 +1354,12 @@ components:
         source:
           type: string
           nullable: true
+          enum: [gmail, calendar, null]
+        sourceMember:
+          type: string
+          nullable: true
+          description: Board-member name whose Google account the item came from (name only, never an email address); null for manual, photo, voice, or older items.
+          example: Member One
         confidence:
           type: number
           nullable: true
